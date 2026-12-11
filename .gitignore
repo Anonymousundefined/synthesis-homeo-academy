@@ -1,0 +1,21 @@
+# Environment & Secrets
+.env
+appsettings.Development.json
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# Node / React (JavaScript)
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# macOS / IDE
+.DS_Store
+.vscode/*
+!.vscode/extensions.json

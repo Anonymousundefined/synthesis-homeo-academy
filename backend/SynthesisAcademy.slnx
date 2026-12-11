@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SynthesisAcademy.Api/SynthesisAcademy.Api.csproj" />
+    <Project Path="src/SynthesisAcademy.Application/SynthesisAcademy.Application.csproj" />
+    <Project Path="src/SynthesisAcademy.Domain/SynthesisAcademy.Domain.csproj" />
+    <Project Path="src/SynthesisAcademy.Infrastructure/SynthesisAcademy.Infrastructure.csproj" />
+  </Folder>
+</Solution>
