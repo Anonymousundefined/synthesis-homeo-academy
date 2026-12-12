@@ -75,4 +75,52 @@ export const authApi = {
       token,
     });
   },
+
+  updateProfile(payload, token) {
+    return request("/api/auth/profile", {
+      method: "PUT",
+      body: payload,
+      token,
+    });
+  },
+
+  updateName(fullName, token) {
+    return request("/api/auth/profile/name", {
+      method: "PUT",
+      body: { fullName },
+      token,
+    });
+  },
+
+  updatePhone(phoneNumber, token) {
+    return request("/api/auth/profile/phone", {
+      method: "PUT",
+      body: { phoneNumber },
+      token,
+    });
+  },
+
+  sendEmailChangeOtp(newEmail, token) {
+    return request("/api/auth/profile/email/send-otp", {
+      method: "POST",
+      body: { newEmail },
+      token,
+    });
+  },
+
+  verifyEmailChangeOtp(newEmail, otp, token) {
+    return request("/api/auth/profile/email/verify", {
+      method: "PUT",
+      body: { newEmail, otp },
+      token,
+    });
+  },
+
+  updatePassword(currentPassword, newPassword, token) {
+    return request("/api/auth/profile/password", {
+      method: "PUT",
+      body: { currentPassword, newPassword },
+      token,
+    });
+  },
 };

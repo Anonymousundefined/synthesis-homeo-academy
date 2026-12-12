@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
 
+function loadCompletedSet() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem("sha_completed_items") || "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
 export default function ClassroomPage({
   apiBase,
   accessToken,
@@ -13,10 +21,18 @@ export default function ClassroomPage({
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [expandedFolders, setExpandedFolders] = useState({});
   const [contentCategory, setContentCategory] = useState("videos");
+  const [resourceSearch, setResourceSearch] = useState("");
   const [activeVideo, setActiveVideo] = useState(null);
+  const [theatreMode, setTheatreMode] = useState(false);
   const [videoPlaybackError, setVideoPlaybackError] = useState("");
   const [activePdf, setActivePdf] = useState(null);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState("");
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState("");
   const [quizAnswers, setQuizAnswers] = useState({});
+  const [quizSubmitted, setQuizSubmitted] = useState({});
+  const [activeQuizId, setActiveQuizId] = useState(null);
+  const [completedSet, setCompletedSet] = useState(loadCompletedSet);
 
   const enrolledCourses = courses.filter((c) => enrolledCourseIds.includes(c.id));
   const selectedCourse =
@@ -38,7 +54,66 @@ export default function ClassroomPage({
     setActiveVideo(null);
     setVideoPlaybackError("");
     setActivePdf(null);
+    setActiveQuizId(null);
+    setResourceSearch("");
   }, [selectedCourse?.id]);
+
+  useEffect(() => {
+    if (!activePdf) {
+      setPdfBlobUrl("");
+      setPdfError("");
+      setPdfLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let createdUrl = "";
+    setPdfLoading(true);
+    setPdfError("");
+    setPdfBlobUrl("");
+
+    const url = `${apiBase}/api/courses/pdfs/${activePdf.id}/view${
+      accessToken ? `?access_token=${encodeURIComponent(accessToken)}` : ""
+    }`;
+
+    fetch(url, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const msg = await res.text().catch(() => "");
+          throw new Error(msg || `Could not load PDF (HTTP ${res.status})`);
+        }
+        return res.blob();
+      })
+      .then((blob) => {
+        if (cancelled) return;
+        const pdfBlob = new Blob([blob], { type: "application/pdf" });
+        createdUrl = URL.createObjectURL(pdfBlob);
+        setPdfBlobUrl(createdUrl);
+      })
+      .catch((err) => {
+        if (!cancelled) setPdfError(err.message || "Failed to load PDF document.");
+      })
+      .finally(() => {
+        if (!cancelled) setPdfLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [activePdf?.id, apiBase, accessToken]);
+
+  function toggleCompleted(itemKey) {
+    setCompletedSet((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemKey)) next.delete(itemKey);
+      else next.add(itemKey);
+      localStorage.setItem("sha_completed_items", JSON.stringify([...next]));
+      return next;
+    });
+  }
 
   if (!selectedCourse) {
     return (
@@ -56,9 +131,22 @@ export default function ClassroomPage({
     null;
 
   const isEnrolled = enrolledCourseIds.includes(selectedCourse.id);
-  const folderVideos = selectedFolder?.videos || [];
-  const folderPdfs = selectedFolder?.pdfs || [];
-  const folderQuizzes = selectedFolder?.quizzes || [];
+  const query = resourceSearch.trim().toLowerCase();
+  const folderVideos = (selectedFolder?.videos || []).filter(
+    (v) => !query || v.title.toLowerCase().includes(query)
+  );
+  const folderPdfs = (selectedFolder?.pdfs || []).filter(
+    (p) => !query || p.title.toLowerCase().includes(query)
+  );
+  const folderQuizzes = (selectedFolder?.quizzes || []).filter(
+    (q) => !query || q.title.toLowerCase().includes(query)
+  );
+
+  const folderTotal = selectedFolder?.videos?.length || 0;
+  const folderDone = (selectedFolder?.videos || []).filter((v) =>
+    completedSet.has(`v-${v.id}`)
+  ).length;
+  const folderPct = folderTotal > 0 ? Math.round((folderDone / folderTotal) * 100) : 0;
 
   function formatBytes(bytes) {
     if (!bytes || bytes <= 0) return "";
@@ -116,97 +204,86 @@ export default function ClassroomPage({
           </div>
         </div>
 
-        <div className="folder-layout">
-          <aside className="folder-tree" aria-label="Course Topic Folders">
-            <div className="tree-header">
-              <span>TOPIC FOLDERS ({selectedCourse.folders?.length || 0})</span>
-            </div>
-
-            {(selectedCourse.folders || []).length === 0 ? (
-              <div className="empty-tree">No topic folders added yet.</div>
-            ) : (
-              <div className="tree-list">
-                {(selectedCourse.folders || []).map((f, idx) => {
-                  const isSelected = selectedFolder?.id === f.id;
-                  const isOpen = !!expandedFolders[f.id];
-                  return (
-                    <div
-                      key={f.id}
-                      className={`tree-node ${isSelected ? "tree-node-active" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className="tree-folder-btn"
-                        onClick={() => {
-                          if (isSelected) {
-                            setExpandedFolders((prev) => ({
-                              ...prev,
-                              [f.id]: !prev[f.id],
-                            }));
-                          } else {
-                            handleSelectFolder(f.id);
-                          }
-                        }}
-                      >
-                        <span className="tree-caret">{isOpen ? "▾" : "▸"}</span>
-                        <span className="tree-folder-icon">📁</span>
-                        <span className="tree-folder-name">
-                          {idx + 1}. {f.title}
-                        </span>
-                        <span className="tree-badge">
-                          {(f.videos?.length || 0) + (f.pdfs?.length || 0)}
-                        </span>
-                      </button>
-
-                      {isOpen && (
-                        <div className="tree-children">
-                          {(f.videos || []).map((v) => (
-                            <button
-                              key={v.id}
-                              type="button"
-                              disabled={!isEnrolled}
-                              className={`tree-leaf ${activeVideo?.id === v.id ? "tree-leaf-active" : ""}`}
-                              onClick={() => {
-                                setSelectedFolderId(f.id);
-                                setContentCategory("videos");
-                                setVideoPlaybackError("");
-                                setActiveVideo(v);
-                                setActivePdf(null);
-                              }}
-                            >
-                              <span className="leaf-tag leaf-video">VIDEO</span>
-                              <span className="leaf-title">{v.title}</span>
-                            </button>
-                          ))}
-                          {(f.pdfs || []).map((p) => (
-                            <button
-                              key={p.id}
-                              type="button"
-                              disabled={!isEnrolled}
-                              className={`tree-leaf ${activePdf?.id === p.id ? "tree-leaf-active" : ""}`}
-                              onClick={() => {
-                                setSelectedFolderId(f.id);
-                                setContentCategory("pdfs");
-                                setActivePdf(p);
-                                setActiveVideo(null);
-                                setVideoPlaybackError("");
-                              }}
-                            >
-                              <span className="leaf-tag leaf-pdf">PDF</span>
-                              <span className="leaf-title">{p.title}</span>
-                            </button>
-                          ))}
-                          {!(f.videos?.length || f.pdfs?.length) && (
-                            <div className="tree-empty-leaf">Empty folder</div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+        <div className={`folder-layout ${theatreMode ? "folder-layout-theatre" : ""}`}>
+          {!theatreMode && (
+            <aside className="folder-tree" aria-label="Course Topic Folders">
+              <div className="tree-header">
+                <span>TOPIC FOLDERS ({selectedCourse.folders?.length || 0})</span>
               </div>
-            )}
-          </aside>
+
+              {(selectedCourse.folders || []).length === 0 ? (
+                <div className="empty-tree">No topic folders added yet.</div>
+              ) : (
+                <div className="tree-list">
+                  {(selectedCourse.folders || []).map((f, idx) => {
+                    const isSelected = selectedFolder?.id === f.id;
+                    const isOpen = !!expandedFolders[f.id];
+                    return (
+                      <div
+                        key={f.id}
+                        className={`tree-node ${isSelected ? "tree-node-active" : ""}`}
+                      >
+                        <button
+                          type="button"
+                          className="tree-folder-btn"
+                          onClick={() => {
+                            if (isSelected) {
+                              setExpandedFolders((prev) => ({
+                                ...prev,
+                                [f.id]: !prev[f.id],
+                              }));
+                            } else {
+                              handleSelectFolder(f.id);
+                            }
+                          }}
+                        >
+                          <span className="tree-caret">{isOpen ? "▾" : "▸"}</span>
+                          <span className="tree-folder-icon">📁</span>
+                          <span className="tree-folder-name">
+                            {idx + 1}. {f.title}
+                          </span>
+                          <span className="tree-badge">
+                            {f.videos?.length || 0}
+                          </span>
+                        </button>
+
+                        {isOpen && (
+                          <div className="tree-children">
+                            {(f.videos || []).map((v) => {
+                              const done = completedSet.has(`v-${v.id}`);
+                              return (
+                                <button
+                                  key={v.id}
+                                  type="button"
+                                  disabled={!isEnrolled}
+                                  className={`tree-leaf ${activeVideo?.id === v.id ? "tree-leaf-active" : ""}`}
+                                  onClick={() => {
+                                    setSelectedFolderId(f.id);
+                                    setContentCategory("videos");
+                                    setVideoPlaybackError("");
+                                    setActiveVideo(v);
+                                    setActivePdf(null);
+                                  }}
+                                >
+                                  <span className="leaf-tag leaf-video">
+                                    {done ? "✓" : "VIDEO"}
+                                  </span>
+                                  <span className="leaf-title">{v.title}</span>
+                                </button>
+                              );
+                            })}
+                            {!(f.videos?.length || 0) && (
+                              <div className="tree-empty-leaf">Empty folder</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </aside>
+          )}
 
           <div className="folder-stage">
             {!selectedFolder ? (
@@ -217,33 +294,44 @@ export default function ClassroomPage({
               <>
                 <div className="stage-header">
                   <div>
-                    <div className="stage-kicker">SELECTED FOLDER</div>
+                    <div className="stage-kicker">
+                      TOPIC FOLDER · {folderDone}/{folderTotal} COMPLETED ({folderPct}%)
+                    </div>
                     <h3 className="stage-title">📁 {selectedFolder.title}</h3>
                   </div>
 
                   {isEnrolled && (
-                    <div className="pill-filter">
-                      <button
-                        type="button"
-                        className={`filter-btn ${contentCategory === "videos" ? "filter-active" : ""}`}
-                        onClick={() => setContentCategory("videos")}
-                      >
-                        Videos ({folderVideos.length})
-                      </button>
-                      <button
-                        type="button"
-                        className={`filter-btn ${contentCategory === "pdfs" ? "filter-active" : ""}`}
-                        onClick={() => setContentCategory("pdfs")}
-                      >
-                        PDFs ({folderPdfs.length})
-                      </button>
-                      <button
-                        type="button"
-                        className={`filter-btn ${contentCategory === "quizzes" ? "filter-active" : ""}`}
-                        onClick={() => setContentCategory("quizzes")}
-                      >
-                        Quizzes ({folderQuizzes.length})
-                      </button>
+                    <div className="actions">
+                      <input
+                        type="search"
+                        className="student-search-input"
+                        value={resourceSearch}
+                        onChange={(e) => setResourceSearch(e.target.value)}
+                        placeholder="Filter lectures or PDFs..."
+                      />
+                      <div className="pill-filter">
+                        <button
+                          type="button"
+                          className={`filter-btn ${contentCategory === "videos" ? "filter-active" : ""}`}
+                          onClick={() => setContentCategory("videos")}
+                        >
+                          Videos ({folderVideos.length})
+                        </button>
+                        <button
+                          type="button"
+                          className={`filter-btn ${contentCategory === "pdfs" ? "filter-active" : ""}`}
+                          onClick={() => setContentCategory("pdfs")}
+                        >
+                          PDFs ({folderPdfs.length})
+                        </button>
+                        <button
+                          type="button"
+                          className={`filter-btn ${contentCategory === "quizzes" ? "filter-active" : ""}`}
+                          onClick={() => setContentCategory("quizzes")}
+                        >
+                          Quizzes ({folderQuizzes.length})
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -258,22 +346,41 @@ export default function ClassroomPage({
                     {contentCategory === "videos" && (
                       <>
                         {activeVideo && (
-                          <div className="viewer-box">
-                            <div className="viewer-head">
+                          <div className={theatreMode ? "theatre-wrap" : "viewer-box"}>
+                            <div className={theatreMode ? "theatre-bar" : "viewer-head"}>
                               <div>
                                 <span className="leaf-tag leaf-video">NOW PLAYING</span>{" "}
                                 <strong>{activeVideo.title}</strong>
                               </div>
-                              <button
-                                type="button"
-                                className="btn-link"
-                                onClick={() => {
-                                  setActiveVideo(null);
-                                  setVideoPlaybackError("");
-                                }}
-                              >
-                                Close Player
-                              </button>
+                              <div className="actions">
+                                <button
+                                  type="button"
+                                  className={`complete-toggle-btn ${completedSet.has(`v-${activeVideo.id}`) ? "done" : ""}`}
+                                  onClick={() => toggleCompleted(`v-${activeVideo.id}`)}
+                                >
+                                  {completedSet.has(`v-${activeVideo.id}`)
+                                    ? "✓ Completed"
+                                    : "Mark Complete"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="complete-toggle-btn"
+                                  onClick={() => setTheatreMode((t) => !t)}
+                                >
+                                  {theatreMode ? "Exit Theatre" : "Theatre View"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-link"
+                                  onClick={() => {
+                                    setActiveVideo(null);
+                                    setTheatreMode(false);
+                                    setVideoPlaybackError("");
+                                  }}
+                                >
+                                  Close
+                                </button>
+                              </div>
                             </div>
 
                             {videoPlaybackError && (
@@ -298,36 +405,62 @@ export default function ClassroomPage({
                         )}
 
                         <div className="resource-list">
-                          {folderVideos.map((v, i) => (
-                            <div
-                              key={v.id}
-                              className={`resource-row ${activeVideo?.id === v.id ? "resource-row-active" : ""}`}
-                            >
-                              <div className="resource-info">
-                                <span className="resource-index">{i + 1}</span>
-                                <div>
-                                  <div className="resource-title">{v.title}</div>
-                                  <div className="resource-sub">
-                                    {v.contentType || "video/mp4"}
-                                    {v.sizeBytes ? ` · ${formatBytes(v.sizeBytes)}` : ""}
+                          {folderVideos.map((v, i) => {
+                            const isDone = completedSet.has(`v-${v.id}`);
+                            return (
+                              <div
+                                key={v.id}
+                                className={`resource-row ${activeVideo?.id === v.id ? "resource-row-active" : ""} ${isDone ? "resource-row-completed" : ""}`}
+                              >
+                                <div className="resource-info">
+                                  <span className="resource-index">{isDone ? "✓" : i + 1}</span>
+                                  <div>
+                                    <div className="resource-title">{v.title}</div>
+                                    <div className="resource-sub">
+                                      {v.contentType || "video/mp4"}
+                                      {v.sizeBytes ? ` · ${formatBytes(v.sizeBytes)}` : ""}
+                                    </div>
                                   </div>
                                 </div>
+                                <div className="actions">
+                                  {v.attachedPdf && (
+                                    <button
+                                      type="button"
+                                      className="btn-secondary btn-sm"
+                                      onClick={() => {
+                                        setContentCategory("pdfs");
+                                        setActivePdf(v.attachedPdf);
+                                        setActiveVideo(null);
+                                        setVideoPlaybackError("");
+                                      }}
+                                    >
+                                      Notes PDF
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className={`complete-toggle-btn ${isDone ? "done" : ""}`}
+                                    onClick={() => toggleCompleted(`v-${v.id}`)}
+                                  >
+                                    {isDone ? "✓ Done" : "Mark Done"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-primary btn-sm"
+                                    onClick={() => {
+                                      setVideoPlaybackError("");
+                                      setActiveVideo(v);
+                                      setActivePdf(null);
+                                    }}
+                                  >
+                                    {activeVideo?.id === v.id ? "Playing" : "▶ Watch"}
+                                  </button>
+                                </div>
                               </div>
-                              <button
-                                type="button"
-                                className="btn-primary btn-sm"
-                                onClick={() => {
-                                  setVideoPlaybackError("");
-                                  setActiveVideo(v);
-                                  setActivePdf(null);
-                                }}
-                              >
-                                {activeVideo?.id === v.id ? "Playing" : "▶ Watch"}
-                              </button>
-                            </div>
-                          ))}
+                            );
+                          })}
                           {folderVideos.length === 0 && (
-                            <span className="muted-sm">No video lectures in this folder yet.</span>
+                            <span className="muted-sm">No matching video lectures in this folder.</span>
                           )}
                         </div>
                       </>
@@ -343,14 +476,13 @@ export default function ClassroomPage({
                                 <strong>{activePdf.title}</strong>
                               </div>
                               <div className="actions">
-                                <a
-                                  className="btn-link"
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  href={`${apiBase}/api/courses/pdfs/${activePdf.id}/view?access_token=${encodeURIComponent(accessToken)}`}
+                                <button
+                                  type="button"
+                                  className={`complete-toggle-btn ${completedSet.has(`p-${activePdf.id}`) ? "done" : ""}`}
+                                  onClick={() => toggleCompleted(`p-${activePdf.id}`)}
                                 >
-                                  Open in New Tab
-                                </a>
+                                  {completedSet.has(`p-${activePdf.id}`) ? "✓ Read" : "Mark Read"}
+                                </button>
                                 <button
                                   type="button"
                                   className="btn-link"
@@ -360,54 +492,59 @@ export default function ClassroomPage({
                                 </button>
                               </div>
                             </div>
-                            <iframe
-                              key={activePdf.id}
-                              title={activePdf.title}
-                              className="pdf-viewer"
-                              src={`${apiBase}/api/courses/pdfs/${activePdf.id}/view?access_token=${encodeURIComponent(accessToken)}`}
-                            />
+                            {pdfLoading && <div className="empty-stage">Loading PDF document...</div>}
+                            {pdfError && <div className="alert alert-error">{pdfError}</div>}
+                            {!pdfLoading && !pdfError && pdfBlobUrl && (
+                              <iframe
+                                key={pdfBlobUrl}
+                                title={activePdf.title}
+                                className="pdf-viewer"
+                                src={pdfBlobUrl}
+                              />
+                            )}
                           </div>
                         )}
 
                         <div className="resource-list">
-                          {folderPdfs.map((p, i) => (
-                            <div
-                              key={p.id}
-                              className={`resource-row ${activePdf?.id === p.id ? "resource-row-active" : ""}`}
-                            >
-                              <div className="resource-info">
-                                <span className="resource-index">{i + 1}</span>
-                                <div>
-                                  <div className="resource-title">{p.title}</div>
-                                  <div className="resource-sub">
-                                    PDF Study Notes
-                                    {p.sizeBytes ? ` · ${formatBytes(p.sizeBytes)}` : ""}
+                          {folderPdfs.map((p, i) => {
+                            const isDone = completedSet.has(`p-${p.id}`);
+                            return (
+                              <div
+                                key={p.id}
+                                className={`resource-row ${activePdf?.id === p.id ? "resource-row-active" : ""} ${isDone ? "resource-row-completed" : ""}`}
+                              >
+                                <div className="resource-info">
+                                  <span className="resource-index">{isDone ? "✓" : i + 1}</span>
+                                  <div>
+                                    <div className="resource-title">{p.title}</div>
+                                    <div className="resource-sub">
+                                      PDF Study Notes{p.sizeBytes ? ` · ${formatBytes(p.sizeBytes)}` : ""}
+                                    </div>
                                   </div>
                                 </div>
+                                <div className="actions">
+                                  <button
+                                    type="button"
+                                    className={`complete-toggle-btn ${isDone ? "done" : ""}`}
+                                    onClick={() => toggleCompleted(`p-${p.id}`)}
+                                  >
+                                    {isDone ? "✓ Read" : "Mark Read"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-primary btn-sm"
+                                    onClick={() => {
+                                      setActivePdf(p);
+                                      setActiveVideo(null);
+                                      setVideoPlaybackError("");
+                                    }}
+                                  >
+                                    {activePdf?.id === p.id ? "Reading" : "Read PDF"}
+                                  </button>
+                                </div>
                               </div>
-                              <div className="actions">
-                                <button
-                                  type="button"
-                                  className="btn-primary btn-sm"
-                                  onClick={() => {
-                                    setActivePdf(p);
-                                    setActiveVideo(null);
-                                    setVideoPlaybackError("");
-                                  }}
-                                >
-                                  {activePdf?.id === p.id ? "Reading" : "Read PDF"}
-                                </button>
-                                <a
-                                  className="btn-link"
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  href={`${apiBase}/api/courses/pdfs/${p.id}/view?access_token=${encodeURIComponent(accessToken)}`}
-                                >
-                                  Tab ↗
-                                </a>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                           {folderPdfs.length === 0 && (
                             <span className="muted-sm">No PDF notes in this folder yet.</span>
                           )}
@@ -416,43 +553,217 @@ export default function ClassroomPage({
                     )}
 
                     {contentCategory === "quizzes" && (
-                      <div className="resource-list">
-                        {folderQuizzes.map((q) => (
-                          <div key={q.id} className="quiz-card">
-                            <div className="quiz-head">
-                              <strong>{q.title}</strong>
-                              <span className="price-tag">Pass: {q.passingScorePercent}%</span>
-                            </div>
-                            {(q.questions || []).map((ques, qIdx) => {
-                              const key = `${q.id}-${qIdx}`;
-                              const chosen = quizAnswers[key];
+                      <div className="stack">
+                        {folderQuizzes.length === 0 ? (
+                          <span className="muted-sm">No quizzes in this folder yet.</span>
+                        ) : (
+                          <div className="resource-list">
+                            {folderQuizzes.map((q, idx) => {
+                              const questions = q.questions || [];
+                              const isSubmitted = !!quizSubmitted[q.id];
+                              const isActive = activeQuizId === q.id;
+                              let correctCount = 0;
+                              questions.forEach((ques, qIdx) => {
+                                if (quizAnswers[`${q.id}-${qIdx}`] === ques.correctOptionIndex) {
+                                  correctCount += 1;
+                                }
+                              });
+                              const scorePct = questions.length
+                                ? Math.round((correctCount / questions.length) * 100)
+                                : 0;
+
                               return (
-                                <div key={key} className="quiz-q">
-                                  <div className="quiz-prompt">
-                                    {qIdx + 1}. {ques.prompt}
+                                <div
+                                  key={q.id}
+                                  className={`resource-row ${isActive ? "resource-row-active" : ""} ${isSubmitted ? "resource-row-completed" : ""}`}
+                                >
+                                  <div className="resource-info">
+                                    <span className="resource-index">{isSubmitted ? "✓" : idx + 1}</span>
+                                    <div>
+                                      <div className="resource-title">{q.title}</div>
+                                      <div className="resource-sub">
+                                        {questions.length} Question{questions.length === 1 ? "" : "s"} · Pass: {q.passingScorePercent}%
+                                        {isSubmitted ? ` · True: ${correctCount}/${questions.length} (${scorePct}%)` : ""}
+                                      </div>
+                                    </div>
                                   </div>
-                                  <div className="quiz-opts">
-                                    {(ques.options || []).map((opt, oIdx) => (
-                                      <button
-                                        key={oIdx}
-                                        type="button"
-                                        className={`quiz-opt-btn ${chosen === oIdx ? "quiz-opt-selected" : ""}`}
-                                        onClick={() =>
-                                          setQuizAnswers((prev) => ({ ...prev, [key]: oIdx }))
-                                        }
-                                      >
-                                        {opt}
-                                      </button>
-                                    ))}
+                                  <div className="actions">
+                                    <button
+                                      type="button"
+                                      className="btn-primary btn-sm"
+                                      onClick={() => setActiveQuizId(isActive ? null : q.id)}
+                                    >
+                                      {isActive ? "Hide Quiz" : isSubmitted ? "View Result" : "Start Quiz"}
+                                    </button>
                                   </div>
                                 </div>
                               );
                             })}
                           </div>
-                        ))}
-                        {folderQuizzes.length === 0 && (
-                          <span className="muted-sm">No practice quizzes in this folder yet.</span>
                         )}
+
+                        {(() => {
+                          const activeQuiz = folderQuizzes.find((q) => q.id === activeQuizId);
+                          if (!activeQuiz) return null;
+                          const questions = activeQuiz.questions || [];
+                          const isSubmitted = !!quizSubmitted[activeQuiz.id];
+                          let correctCount = 0;
+                          questions.forEach((ques, qIdx) => {
+                            if (quizAnswers[`${activeQuiz.id}-${qIdx}`] === ques.correctOptionIndex) {
+                              correctCount += 1;
+                            }
+                          });
+                          const scorePct = questions.length
+                            ? Math.round((correctCount / questions.length) * 100)
+                            : 0;
+
+                          return (
+                            <div className="quiz-card">
+                              <div className="quiz-head">
+                                <strong>{activeQuiz.title}</strong>
+                                <div className="actions">
+                                  <span className="price-tag">
+                                    {isSubmitted
+                                      ? `True: ${correctCount}/${questions.length} (${scorePct}%)`
+                                      : `Pass: ${activeQuiz.passingScorePercent}%`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn-link"
+                                    onClick={() => setActiveQuizId(null)}
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              </div>
+
+                              {isSubmitted && (
+                                <div className="alert alert-success" style={{ marginTop: 8 }}>
+                                  You got <strong>{correctCount}</strong> out of{" "}
+                                  <strong>{questions.length}</strong> true ({scorePct}%).
+                                </div>
+                              )}
+
+                              {questions.map((ques, qIdx) => {
+                                const key = `${activeQuiz.id}-${qIdx}`;
+                                const chosen = quizAnswers[key];
+                                const reasonMap = ques.wrongOptionReasons || {};
+                                const reasonEntries = Object.entries(reasonMap).filter(
+                                  ([, reason]) => reason && reason.trim().length > 0
+                                );
+
+                                return (
+                                  <div key={key} className="quiz-q">
+                                    <div className="quiz-prompt">
+                                      {qIdx + 1}. {ques.prompt}
+                                    </div>
+                                    <div className="quiz-opts">
+                                      {(ques.options || []).map((opt, oIdx) => {
+                                        const isCorrect =
+                                          isSubmitted && oIdx === ques.correctOptionIndex;
+                                        const isWrong =
+                                          isSubmitted &&
+                                          chosen === oIdx &&
+                                          oIdx !== ques.correctOptionIndex;
+                                        return (
+                                          <button
+                                            key={oIdx}
+                                            type="button"
+                                            className={`quiz-opt-btn ${chosen === oIdx ? "quiz-opt-selected" : ""} ${isCorrect ? "quiz-opt-correct" : ""} ${isWrong ? "quiz-opt-wrong" : ""}`}
+                                            onClick={() =>
+                                              !isSubmitted &&
+                                              setQuizAnswers((prev) => ({
+                                                ...prev,
+                                                [key]: oIdx,
+                                              }))
+                                            }
+                                          >
+                                            {opt}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {isSubmitted && (
+                                      <div className="mini-card" style={{ marginTop: 8, padding: 10 }}>
+                                        <div className="muted-sm" style={{ fontWeight: 600 }}>
+                                          Correct Answer: Option {(ques.correctOptionIndex ?? 0) + 1} —{" "}
+                                          {(ques.options || [])[ques.correctOptionIndex] || ""}
+                                        </div>
+                                        <div className="stack" style={{ gap: 4, marginTop: 6 }}>
+                                          <span className="muted-sm" style={{ fontWeight: 600 }}>
+                                            Reason (Why Correct &amp; Explanation):
+                                          </span>
+                                          {reasonEntries.length > 0 ? (
+                                            reasonEntries.map(([idxKey, reasonText]) => {
+                                              if (idxKey === "summary") {
+                                                return (
+                                                  <div
+                                                    key={idxKey}
+                                                    className="muted-sm"
+                                                    style={{ whiteSpace: "pre-line" }}
+                                                  >
+                                                    {reasonText}
+                                                  </div>
+                                                );
+                                              }
+                                              const idxNum = Number(idxKey);
+                                              const optLabel = (ques.options || [])[idxNum]
+                                                ? `Option ${idxNum + 1} (${ques.options[idxNum]})`
+                                                : `Option ${idxNum + 1}`;
+                                              return (
+                                                <div key={idxKey} className="muted-sm">
+                                                  • <strong>{optLabel}:</strong> {reasonText}
+                                                </div>
+                                              );
+                                            })
+                                          ) : (
+                                            <div className="muted-sm">
+                                              No explanation added by teacher for this question.
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+
+                              <div className="actions">
+                                {!isSubmitted ? (
+                                  <button
+                                    type="button"
+                                    className="btn-primary btn-sm"
+                                    onClick={() =>
+                                      setQuizSubmitted((prev) => ({
+                                        ...prev,
+                                        [activeQuiz.id]: true,
+                                      }))
+                                    }
+                                  >
+                                    Submit Quiz
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn-secondary btn-sm"
+                                    onClick={() => {
+                                      setQuizSubmitted((prev) => ({
+                                        ...prev,
+                                        [activeQuiz.id]: false,
+                                      }));
+                                      const next = { ...quizAnswers };
+                                      questions.forEach((_, i) => delete next[`${activeQuiz.id}-${i}`]);
+                                      setQuizAnswers(next);
+                                    }}
+                                  >
+                                    Retake Quiz
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>

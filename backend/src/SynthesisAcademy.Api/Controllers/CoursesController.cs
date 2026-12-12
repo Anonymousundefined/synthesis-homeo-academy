@@ -195,6 +195,150 @@ public class CoursesController : ControllerBase
         }
     }
 
+
+    [HttpPut("folders/{folderId:guid}")]
+    [Authorize(Roles = "Teacher")]
+    public async Task<ActionResult<FolderDetailDto>> UpdateFolder(Guid folderId, [FromBody] UpdateFolderRequest request)
+    {
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            var updated = await _courseService.UpdateFolderAsync(folderId, teacherId, request);
+            return Ok(updated);
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("folders/{folderId:guid}")]
+    [Authorize(Roles = "Teacher")]
+    public async Task<IActionResult> DeleteFolder(Guid folderId)
+    {
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            await _courseService.DeleteFolderAsync(folderId, teacherId);
+            return Ok(new { folderId, deleted = true });
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+    }
+
+    [HttpPut("{courseId:guid}/folders/reorder")]
+    [Authorize(Roles = "Teacher")]
+    public async Task<IActionResult> ReorderFolders(Guid courseId, [FromBody] ReorderFoldersRequest request)
+    {
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            await _courseService.ReorderFoldersAsync(courseId, teacherId, request.OrderedFolderIds);
+            return Ok(new { message = "Folder sequence updated." });
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+    }
+
+    // Combined Lecture Upload: Video (required) + Optional Attached PDF Notes
+    [HttpPost("folders/{folderId:guid}/lectures")]
+    [Authorize(Roles = "Teacher")]
+    [RequestSizeLimit(5_368_709_120)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 5_368_709_120)]
+    public async Task<ActionResult<VideoItemDto>> UploadLecture(
+        Guid folderId,
+        [FromForm] string title,
+        IFormFile videoFile,
+        IFormFile? pdfFile,
+        [FromForm] string? pdfTitle,
+        CancellationToken cancellationToken)
+    {
+        if (videoFile is null || videoFile.Length == 0)
+            return BadRequest(new { message = "A valid lecture video file is required." });
+
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            var ext = Path.GetExtension(videoFile.FileName);
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".mp4";
+            var videoKey = $"folders/{folderId}/videos/{Guid.NewGuid()}{ext}";
+            var contentType = string.IsNullOrWhiteSpace(videoFile.ContentType) ? "video/mp4" : videoFile.ContentType;
+
+            await using (var vStream = videoFile.OpenReadStream())
+            {
+                await _storage.UploadStreamAsync(DefaultBucket, videoKey, vStream, videoFile.Length, contentType, cancellationToken);
+            }
+
+            var resolvedVideoTitle = string.IsNullOrWhiteSpace(title)
+                ? Path.GetFileNameWithoutExtension(videoFile.FileName)
+                : title;
+
+            var createdVideo = await _courseService.AddVideoMetadataAsync(
+                folderId, teacherId, resolvedVideoTitle, DefaultBucket, videoKey, contentType, videoFile.Length);
+
+            PdfItemDto? attachedPdf = null;
+            if (pdfFile is not null && pdfFile.Length > 0)
+            {
+                var pdfKey = $"folders/{folderId}/pdfs/{Guid.NewGuid()}.pdf";
+                await using (var pStream = pdfFile.OpenReadStream())
+                {
+                    await _storage.UploadStreamAsync(DefaultBucket, pdfKey, pStream, pdfFile.Length, "application/pdf", cancellationToken);
+                }
+
+                var resolvedPdfTitle = string.IsNullOrWhiteSpace(pdfTitle)
+                    ? $"{resolvedVideoTitle} - Notes"
+                    : pdfTitle;
+
+                attachedPdf = await _courseService.AddPdfMetadataAsync(
+                    folderId, teacherId, resolvedPdfTitle, DefaultBucket, pdfKey, pdfFile.Length, createdVideo.Id);
+            }
+
+            return Ok(createdVideo with { AttachedPdf = attachedPdf });
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("videos/{videoId:guid}")]
+    [Authorize(Roles = "Teacher")]
+    public async Task<IActionResult> DeleteVideo(Guid videoId)
+    {
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            await _courseService.DeleteVideoAsync(videoId, teacherId);
+            return Ok(new { videoId, deleted = true });
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("pdfs/{pdfId:guid}")]
+    [Authorize(Roles = "Teacher")]
+    public async Task<IActionResult> DeletePdf(Guid pdfId)
+    {
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            await _courseService.DeletePdfAsync(pdfId, teacherId);
+            return Ok(new { pdfId, deleted = true });
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+    }
+
+    [HttpDelete("quizzes/{quizId:guid}")]
+    [Authorize(Roles = "Teacher")]
+    public async Task<IActionResult> DeleteQuiz(Guid quizId)
+    {
+        try
+        {
+            var teacherId = GetCurrentUserId();
+            await _courseService.DeleteQuizAsync(quizId, teacherId);
+            return Ok(new { quizId, deleted = true });
+        }
+        catch (UnauthorizedAccessException ex) { return Forbid(ex.Message); }
+        catch (KeyNotFoundException ex) { return NotFound(new { message = ex.Message }); }
+    }
+
     private Guid GetCurrentUserId()
     {
         var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
@@ -226,6 +370,14 @@ public class CoursesController : ControllerBase
     [Authorize(Roles = "Student")]
     public async Task<IActionResult> EnrollInCourse(Guid courseId, CancellationToken ct)
     {
+        var catalog = await _courseService.GetPublishedCatalogAsync();
+        var course = catalog.FirstOrDefault(c => c.Id == courseId);
+        if (course is null)
+            return NotFound(new { message = "Course not found." });
+
+        if (course.Price > 0)
+            return BadRequest(new { message = "This is a paid course. Complete Razorpay checkout via /api/payments/create-order to unlock it." });
+
         var userId = GetCurrentUserId();
         var enrolled = await _courseService.EnrollStudentAsync(courseId, userId, ct);
         if (!enrolled)
@@ -264,7 +416,10 @@ public class CoursesController : ControllerBase
             return Forbid();
 
         var (stream, _, _) = await _storage.OpenReadAsync(pdf.Value.Bucket, pdf.Value.ObjectKey, ct);
-        Response.Headers["Content-Disposition"] = $"inline; filename=\"{pdf.Value.Title}.pdf\"";
+        var cd = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue("inline");
+        cd.SetHttpFileName($"{pdf.Value.Title}.pdf");
+        Response.Headers.ContentDisposition = cd.ToString();
+        Response.Headers.Remove("X-Frame-Options");
         return File(stream, "application/pdf", enableRangeProcessing: true);
     }
 

@@ -61,13 +61,21 @@ function AuthWorkspace() {
   const [folderTitle, setFolderTitle] = useState("");
   const [videoTitle, setVideoTitle] = useState("");
   const [videoFile, setVideoFile] = useState(null);
+  const [lecturePdfFile, setLecturePdfFile] = useState(null);
+  const [editingFolderId, setEditingFolderId] = useState("");
+  const [editingFolderTitle, setEditingFolderTitle] = useState("");
   const [pdfTitle, setPdfTitle] = useState("");
   const [pdfFile, setPdfFile] = useState(null);
   const [quizTitle, setQuizTitle] = useState("");
   const [quizPassScore, setQuizPassScore] = useState("60");
-  const [questionPrompt, setQuestionPrompt] = useState("");
-  const [questionOptionsText, setQuestionOptionsText] = useState("Option A, Option B, Option C");
-  const [correctOptionIdx, setCorrectOptionIdx] = useState("0");
+  const [quizQuestions, setQuizQuestions] = useState([
+    {
+      prompt: "",
+      options: ["", "", "", ""],
+      correctOptionIndex: 0,
+      explanation: "",
+    },
+  ]);
   const [teachers, setTeachers] = useState([]);
   const [collabCourseId, setCollabCourseId] = useState("");
   const [collabTeacherId, setCollabTeacherId] = useState("");
@@ -264,7 +272,7 @@ function AuthWorkspace() {
         otp: otp.trim(),
       });
       setStudentSection("home");
-      setStatusMessage(`Welcome to Synthesis Homeo Academy, ${user.fullName}`);
+      setStatusMessage(`Welcome to Synthesis - Homeo Academy, ${user.fullName}`);
     } catch (err) {
       setErrorMessage(err.message);
       if (err.message?.toLowerCase().includes("otp")) setRegStep(2);
@@ -277,78 +285,119 @@ function AuthWorkspace() {
     resetMessages();
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/courses/${courseId}/enroll`, {
-        method: "POST",
-        headers: authHeaders(),
-      });
-      const data = (await parseResponseBody(res)) || {};
-      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-      await loadEnrollments();
-      setSelectedCourseId(courseId);
-      if (openClassroomAfter) {
-        setStudentSection("classroom");
+      const targetCourse = courses.find((c) => c.id === courseId);
+      const isPaidCourse = Number(targetCourse?.price || 0) > 0;
+
+      if (!isPaidCourse) {
+        const res = await fetch(`${API_BASE}/api/courses/${courseId}/enroll`, {
+          method: "POST",
+          headers: authHeaders(),
+        });
+        const data = (await parseResponseBody(res)) || {};
+        if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+        await loadEnrollments();
+        setSelectedCourseId(courseId);
+        if (openClassroomAfter) {
+          setStudentSection("classroom");
+        }
+        setStatusMessage("Course unlocked! Topic folders, videos, and PDFs are now available.");
+        return;
       }
-      setStatusMessage("Enrolled! Topic folders, videos, and PDFs are unlocked.");
-    } catch (err) {
-      setErrorMessage(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
 
-  async function handleCreateTeacher(e) {
-    e.preventDefault();
-    resetMessages();
-    setCreatedTeacherInfo(null);
-    setLoading(true);
-    try {
-      const created = await createTeacher({
-        fullName: teacherFullName.trim(),
-        email: teacherEmail.trim(),
-        phoneNumber: teacherPhone.trim(),
-        password: teacherPassword,
-      });
-      setCreatedTeacherInfo(created);
-      setAssignTeacherId(created.userId);
-      setCollabTeacherId(created.userId);
-      await loadTeachers();
-      setTeacherFullName("");
-      setTeacherEmail("");
-      setTeacherPhone("");
-      setTeacherPassword("");
-      setStatusMessage(`Created teacher ${created.fullName}`);
-    } catch (err) {
-      setErrorMessage(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
+      if (typeof window.Razorpay !== "function") {
+        throw new Error("Razorpay checkout SDK did not load. Check your internet connection and refresh.");
+      }
 
-  async function handleCreateCourse(e) {
-    e.preventDefault();
-    resetMessages();
-    setLoading(true);
-    try {
-      const initialTeachers = assignTeacherId.trim() ? [assignTeacherId.trim()] : [];
-      const res = await fetch(`${API_BASE}/api/courses`, {
+      const orderRes = await fetch(`${API_BASE}/api/payments/create-order`, {
         method: "POST",
-        headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({
-          title: courseTitle.trim(),
-          description: courseDesc.trim(),
-          price: Number(coursePrice) || 0,
-          isPublished: true,
-          teacherIds: initialTeachers,
-        }),
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(),
+        },
+        body: JSON.stringify({ courseId }),
       });
-      const data = (await parseResponseBody(res)) || {};
-      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-      setCourseTitle("");
-      setCourseDesc("");
-      setCoursePrice("0");
-      setSelectedCourseId(data.id);
-      await loadCourses();
-      setStatusMessage(`Created course "${data.title}"`);
+      const orderData = (await parseResponseBody(orderRes)) || {};
+      if (!orderRes.ok) {
+        throw new Error(orderData.message || `Unable to start Razorpay checkout (HTTP ${orderRes.status})`);
+      }
+
+      if (orderData.alreadyEnrolled) {
+        await loadEnrollments();
+        setSelectedCourseId(courseId);
+        if (openClassroomAfter) setStudentSection("classroom");
+        setStatusMessage("This course is already unlocked.");
+        return;
+      }
+
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const rzp = new window.Razorpay({
+          key: orderData.keyId,
+          amount: orderData.amountPaise,
+          currency: orderData.currency || "INR",
+          name: "Synthesis Homeo Academy",
+          description: orderData.courseTitle || targetCourse?.title || "Course Purchase",
+          order_id: orderData.orderId,
+          prefill: {
+            name: orderData.studentName || auth?.fullName || "",
+            email: orderData.studentEmail || auth?.email || "",
+            contact: orderData.studentPhone || "",
+          },
+          theme: { color: "#0f766e" },
+          handler: async (paymentResp) => {
+            try {
+              const verifyRes = await fetch(`${API_BASE}/api/payments/verify`, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  ...authHeaders(),
+                },
+                body: JSON.stringify({
+                  courseId,
+                  razorpayOrderId: paymentResp.razorpay_order_id,
+                  razorpayPaymentId: paymentResp.razorpay_payment_id,
+                  razorpaySignature: paymentResp.razorpay_signature,
+                }),
+              });
+              const verifyData = (await parseResponseBody(verifyRes)) || {};
+              if (!verifyRes.ok) {
+                throw new Error(verifyData.message || "Payment signature verification failed.");
+              }
+              await loadEnrollments();
+              setSelectedCourseId(courseId);
+              if (openClassroomAfter) {
+                setStudentSection("classroom");
+              }
+              const emailNote = verifyData.receiptEmailSent
+                ? " Payment receipt and unlock confirmation emailed via Brevo."
+                : " Course unlocked.";
+              setStatusMessage(`Payment successful! ${verifyData.courseTitle || "Course"} is unlocked.${emailNote}`);
+              settled = true;
+              resolve();
+            } catch (verifyErr) {
+              settled = true;
+              reject(verifyErr);
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              if (!settled) {
+                settled = true;
+                reject(new Error("Payment cancelled before completion."));
+              }
+            },
+          },
+        });
+
+        rzp.on("payment.failed", (failEvent) => {
+          if (!settled) {
+            settled = true;
+            reject(new Error(failEvent?.error?.description || "Razorpay payment failed."));
+          }
+        });
+
+        rzp.open();
+      });
     } catch (err) {
       setErrorMessage(err.message);
     } finally {
@@ -461,10 +510,12 @@ function AuthWorkspace() {
 
       const form = new FormData();
       form.append("title", sequentialTitle);
-      form.append("order", String(nextLectureNum));
-      form.append("sortOrder", String(nextLectureNum));
-      form.append("file", videoFile);
-      const res = await fetch(`${API_BASE}/api/courses/folders/${targetFolderId}/videos`, {
+      form.append("videoFile", videoFile);
+      if (lecturePdfFile) {
+        form.append("pdfFile", lecturePdfFile);
+        form.append("pdfTitle", `${sequentialTitle} - Notes`);
+      }
+      const res = await fetch(`${API_BASE}/api/courses/folders/${targetFolderId}/lectures`, {
         method: "POST",
         headers: authHeaders(),
         body: form,
@@ -473,8 +524,105 @@ function AuthWorkspace() {
       if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
       setVideoTitle("");
       setVideoFile(null);
+      setLecturePdfFile(null);
       await loadCourses();
-      setStatusMessage(`Uploaded video "${data.title}"`);
+      setStatusMessage(
+        data.attachedPdf
+          ? `Uploaded lecture "${data.title}" with attached PDF notes`
+          : `Uploaded lecture "${data.title}"`
+      );
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+
+  async function handleRenameFolder(e, folderId) {
+    e.preventDefault();
+    if (!editingFolderTitle.trim()) return;
+    resetMessages();
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/courses/folders/${folderId}`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ title: editingFolderTitle.trim() }),
+      });
+      const data = (await parseResponseBody(res)) || {};
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      setEditingFolderId("");
+      setEditingFolderTitle("");
+      await loadCourses();
+      setStatusMessage(`Renamed folder to "${data.title}"`);
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteFolder(folderId, titleText) {
+    if (!window.confirm(`Delete folder "${titleText}" and all its videos, PDFs, and quizzes?`)) return;
+    resetMessages();
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/courses/folders/${folderId}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      const data = (await parseResponseBody(res)) || {};
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      if (selectedFolderId === folderId) setSelectedFolderId("");
+      await loadCourses();
+      setStatusMessage(`Deleted folder "${titleText}"`);
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleMoveFolder(courseId, foldersList, index, direction) {
+    const swapIdx = index + direction;
+    if (swapIdx < 0 || swapIdx >= foldersList.length) return;
+    const reordered = [...foldersList];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(swapIdx, 0, moved);
+    resetMessages();
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/courses/${courseId}/folders/reorder`, {
+        method: "PUT",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ orderedFolderIds: reordered.map((f) => f.id) }),
+      });
+      const data = (await parseResponseBody(res)) || {};
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      await loadCourses();
+      setStatusMessage("Updated folder sequence.");
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteLectureItem(type, itemId, titleText) {
+    const label = type === "videos" ? "lecture" : type === "pdfs" ? "PDF" : "quiz";
+    if (!window.confirm(`Delete ${label} "${titleText}"?`)) return;
+    resetMessages();
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/courses/${type}/${itemId}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      const data = (await parseResponseBody(res)) || {};
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+      await loadCourses();
+      setStatusMessage(`Deleted ${label} "${titleText}".`);
     } catch (err) {
       setErrorMessage(err.message);
     } finally {
@@ -510,38 +658,157 @@ function AuthWorkspace() {
     }
   }
 
+  function updateDraftQuestion(qIdx, updater) {
+    setQuizQuestions((prev) =>
+      prev.map((q, idx) => (idx === qIdx ? updater(q) : q))
+    );
+  }
+
+  function addDraftQuestion() {
+    setQuizQuestions((prev) => [
+      ...prev,
+      {
+        prompt: "",
+        options: ["", "", "", ""],
+        correctOptionIndex: 0,
+        explanation: "",
+      },
+    ]);
+  }
+
+  function removeDraftQuestion(qIdx) {
+    setQuizQuestions((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== qIdx) : prev));
+  }
+
   async function handleCreateQuiz(e) {
     e.preventDefault();
     const targetFolderId = selectedFolderId || selectedCourse?.folders?.[0]?.id;
-    if (!targetFolderId || !quizTitle.trim() || !questionPrompt.trim()) return;
+    if (!targetFolderId || !quizTitle.trim()) return;
+    const preparedQuestions = quizQuestions
+      .map((q) => {
+        const opts = [0, 1, 2, 3].map((i) => (q.options?.[i] || "").trim() || `Option ${i + 1}`);
+        const correctIdx = Math.min(3, Math.max(0, Number(q.correctOptionIndex) || 0));
+        const reasons = {};
+        const exp = (q.explanation || "").trim();
+        if (exp) reasons["summary"] = exp;
+        return {
+          prompt: q.prompt.trim(),
+          options: opts,
+          correctOptionIndex: correctIdx,
+          wrongOptionReasons: reasons,
+        };
+      })
+      .filter((q) => q.prompt.length > 0);
+
+    if (preparedQuestions.length === 0) {
+      setErrorMessage("Add at least one question prompt.");
+      return;
+    }
+
     resetMessages();
     setLoading(true);
     try {
-      const options = questionOptionsText
-        .split(",")
-        .map((o) => o.trim())
-        .filter(Boolean);
       const res = await fetch(`${API_BASE}/api/courses/folders/${targetFolderId}/quizzes`, {
         method: "POST",
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           title: quizTitle.trim(),
           passingScorePercent: Number(quizPassScore) || 60,
-          questions: [
-            {
-              prompt: questionPrompt.trim(),
-              options: options.length >= 2 ? options : ["True", "False"],
-              correctOptionIndex: Number(correctOptionIdx) || 0,
-            },
-          ],
+          questions: preparedQuestions,
         }),
       });
       const data = (await parseResponseBody(res)) || {};
       if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
       setQuizTitle("");
-      setQuestionPrompt("");
+      setQuizQuestions([
+        {
+          prompt: "",
+          options: ["", "", "", ""],
+          correctOptionIndex: 0,
+          explanation: "",
+        },
+      ]);
       await loadCourses();
-      setStatusMessage(`Created quiz "${data.title}"`);
+      setStatusMessage(`Created quiz "${data.title}" with ${preparedQuestions.length} question(s)`);
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateCourse(e) {
+    e.preventDefault();
+    resetMessages();
+    setLoading(true);
+    try {
+      const titleVal = (typeof courseTitle === "string" ? courseTitle : "").trim();
+      const descVal = (typeof courseDesc === "string" ? courseDesc : "").trim();
+      const parsedPrice = Number(coursePrice);
+
+      const res = await fetch(`${API_BASE}/api/courses`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(),
+        },
+        body: JSON.stringify({
+          title: titleVal,
+          description: descVal,
+          price: Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0,
+          teacherId: (assignTeacherId || "").trim() || null
+        }),
+      });
+      const data = (await parseResponseBody(res)) || {};
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+
+      if (typeof setCourseTitle === "function") setCourseTitle("");
+      if (typeof setCourseDesc === "function") setCourseDesc("");
+      if (typeof setCoursePrice === "function") setCoursePrice("0");
+      if (typeof setAssignTeacherId === 'function') setAssignTeacherId("");
+      if (typeof loadCourses === "function") {
+        await loadCourses();
+      }
+      setStatusMessage("Course created successfully.");
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateTeacher(e) {
+    e.preventDefault();
+    resetMessages();
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/teachers`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(),
+        },
+        body: JSON.stringify({
+          fullName: teacherFullName.trim(),
+          email: teacherEmail.trim(),
+          phoneNumber: teacherPhone.trim(),
+          password: teacherPassword,
+        }),
+      });
+      const data = (await parseResponseBody(res)) || {};
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+
+      setCreatedTeacherInfo({
+        fullName: teacherFullName.trim(),
+        email: teacherEmail.trim(),
+        password: teacherPassword,
+      });
+      setTeacherFullName("");
+      setTeacherEmail("");
+      setTeacherPhone("");
+      setTeacherPassword("");
+      await loadTeachers();
+      setStatusMessage("Teacher account created successfully.");
     } catch (err) {
       setErrorMessage(err.message);
     } finally {
@@ -617,13 +884,10 @@ function AuthWorkspace() {
         {(!isAuthenticated || !isStudent) && (
           <header className="brand-header">
             <div className="brand-mark">
-              <span className="logo-badge">SH</span>
+              <img src="/logo.jpeg" alt="Synthesis - Homeo Academy" className="brand-logo-img" />
               <div>
-                <h1>Synthesis Homeo Academy</h1>
-                {!isAuthenticated && (
-                  <p className="brand-sub">Homeopathy Learning &amp; Clinical Mastery Portal</p>
-                )}
-              </div>
+                <h1>Synthesis - Homeo Academy</h1>
+                </div>
             </div>
             {isAuthenticated && (
               <div className="header-user">
@@ -641,12 +905,7 @@ function AuthWorkspace() {
           <section className="auth-card login-elevated">
             <div className="auth-intro">
               <h2>{mode === "login" ? "Student & Faculty Login" : "Create Student Account"}</h2>
-              <p className="muted-sm">
-                {mode === "login"
-                  ? "Sign in to access your batches, video lectures, and PDF notes."
-                  : "Verify your email via OTP to set up your student profile."}
-              </p>
-            </div>
+              </div>
 
             <div className="mode-switch">
               <button
@@ -661,7 +920,7 @@ function AuthWorkspace() {
                 className={mode === "register" ? "switch-btn active" : "switch-btn"}
                 onClick={() => switchMode("register")}
               >
-                Student Register
+                Register
               </button>
             </div>
 
@@ -705,7 +964,6 @@ function AuthWorkspace() {
                 </button>
 
                 <div className="login-footnote">
-                  <span>Single-device student session active</span>
                   <button
                     type="button"
                     className="btn-link"
@@ -1085,122 +1343,155 @@ function AuthWorkspace() {
                         {(selectedCourse.folders || []).length > 0 && (
                           <details className="collapsible-panel" open>
                             <summary className="collapsible-summary">
-                              <span>Course Folder &amp; Video Hierarchy</span>
+                              <span>Manage Folders, Sequence &amp; Content</span>
                               <span className="batch-pill">
-                                {(selectedCourse.folders || []).reduce(
-                                  (acc, f) => acc + (f.videos?.length || 0),
-                                  0
-                                )}{" "}
-                                Videos
+                                {(selectedCourse.folders || []).length} Folders ·{" "}
+                                {(selectedCourse.folders || []).reduce((acc, f) => acc + (f.videos?.length || 0), 0)} Lectures
                               </span>
                             </summary>
                             <div className="collapsible-content">
                               <div className="folder-layout">
                                 <aside className="folder-tree" aria-label="Course Folder Hierarchy">
                                   <div className="tree-header">
-                                    <span>FOLDERS ({selectedCourse.folders.length})</span>
+                                    <span>FOLDERS (REORDER / EDIT)</span>
                                   </div>
                                   <div className="tree-list">
                                     {selectedCourse.folders.map((f, fIdx) => {
                                       const activeFId = selectedFolderId || selectedCourse.folders[0].id;
                                       const isSelected = f.id === activeFId;
-                                      const isFolderOpen =
-                                        teacherExpandedFolders[f.id] !== undefined
-                                          ? teacherExpandedFolders[f.id]
-                                          : isSelected || fIdx === 0;
-                                      const fVideos = f.videos || [];
                                       return (
                                         <div
                                           key={f.id}
                                           className={`tree-node ${isSelected ? "tree-node-active" : ""}`}
                                         >
-                                          <button
-                                            type="button"
-                                            className="tree-folder-btn"
-                                            onClick={() => {
-                                              setSelectedFolderId(f.id);
-                                              setTeacherExpandedFolders((prev) => ({
-                                                ...prev,
-                                                [f.id]: !isFolderOpen,
-                                              }));
-                                            }}
-                                          >
-                                            <span className="tree-caret">{isFolderOpen ? "▾" : "▸"}</span>
-                                            <span className="tree-folder-icon">📁</span>
-                                            <span className="tree-folder-name">
-                                              {fIdx + 1}. {f.title}
-                                            </span>
-                                            <span className="tree-badge">{fVideos.length} vid</span>
-                                          </button>
-                                          {isFolderOpen && (
-                                            <div className="tree-children">
-                                              {fVideos.map((v, vIdx) => (
-                                                <div key={v.id} className="tree-leaf">
-                                                  <span className="leaf-tag leaf-video">#{vIdx + 1}</span>
-                                                  <span className="leaf-title">{v.title}</span>
-                                                </div>
-                                              ))}
-                                              {fVideos.length === 0 && (
-                                                <div className="tree-empty-leaf">No videos uploaded yet</div>
-                                              )}
-                                            </div>
-                                          )}
+                                          <div style={{ display: "flex", alignItems: "center", gap: 4, paddingRight: 6 }}>
+                                            <button
+                                              type="button"
+                                              className="tree-folder-btn"
+                                              style={{ flex: 1 }}
+                                              onClick={() => setSelectedFolderId(f.id)}
+                                            >
+                                              <span className="tree-folder-icon">📁</span>
+                                              <span className="tree-folder-name">
+                                                {fIdx + 1}. {f.title}
+                                              </span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="btn-secondary btn-sm"
+                                              title="Move folder up"
+                                              disabled={loading || fIdx === 0}
+                                              onClick={() => handleMoveFolder(selectedCourse.id, selectedCourse.folders, fIdx, -1)}
+                                            >
+                                              ↑
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="btn-secondary btn-sm"
+                                              title="Move folder down"
+                                              disabled={loading || fIdx === selectedCourse.folders.length - 1}
+                                              onClick={() => handleMoveFolder(selectedCourse.id, selectedCourse.folders, fIdx, 1)}
+                                            >
+                                              ↓
+                                            </button>
+                                          </div>
                                         </div>
                                       );
                                     })}
                                   </div>
                                 </aside>
 
-                                <details className="collapsible-panel folder-stage" open style={{ minHeight: "auto" }}>
-                                  <summary className="collapsible-summary">
-                                    {(() => {
-                                      const activeF =
-                                        (selectedCourse.folders || []).find(
-                                          (f) => f.id === (selectedFolderId || selectedCourse.folders[0].id)
-                                        ) || selectedCourse.folders[0];
-                                      return (
-                                        <>
-                                          <span>📁 {activeF.title} — Ordered Lectures</span>
-                                          <span className="batch-pill">{(activeF.videos || []).length} Videos</span>
-                                        </>
-                                      );
-                                    })()}
-                                  </summary>
-                                  <div className="collapsible-content">
-                                    {(() => {
-                                      const activeF =
-                                        (selectedCourse.folders || []).find(
-                                          (f) => f.id === (selectedFolderId || selectedCourse.folders[0].id)
-                                        ) || selectedCourse.folders[0];
-                                      const activeVideos = activeF?.videos || [];
-                                      if (activeVideos.length === 0) {
-                                        return (
-                                          <div className="empty-stage">
-                                            No videos in this folder yet. Expand Upload Video below to add Lecture #1.
-                                          </div>
-                                        );
-                                      }
-                                      return (
+                                <div className="folder-stage" style={{ minHeight: "auto", padding: 14 }}>
+                                  {(() => {
+                                    const activeF =
+                                      (selectedCourse.folders || []).find(
+                                        (f) => f.id === (selectedFolderId || selectedCourse.folders[0].id)
+                                      ) || selectedCourse.folders[0];
+                                    const standalonePdfs = (activeF.pdfs || []).filter((p) => !p.videoId);
+                                    return (
+                                      <div className="stack">
+                                        <div className="stage-header" style={{ marginBottom: 8 }}>
+                                          {editingFolderId === activeF.id ? (
+                                            <form onSubmit={(e) => handleRenameFolder(e, activeF.id)} className="inline-row" style={{ flex: 1 }}>
+                                              <input
+                                                type="text"
+                                                required
+                                                value={editingFolderTitle}
+                                                onChange={(e) => setEditingFolderTitle(e.target.value)}
+                                              />
+                                              <button type="submit" disabled={loading} className="btn-primary btn-sm">
+                                                Save
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="btn-secondary btn-sm"
+                                                onClick={() => setEditingFolderId("")}
+                                              >
+                                                Cancel
+                                              </button>
+                                            </form>
+                                          ) : (
+                                            <>
+                                              <div>
+                                                <div className="stage-kicker">SELECTED TOPIC FOLDER</div>
+                                                <h3 className="stage-title" style={{ margin: 0 }}>📁 {activeF.title}</h3>
+                                              </div>
+                                              <div className="actions">
+                                                <button
+                                                  type="button"
+                                                  className="btn-secondary btn-sm"
+                                                  onClick={() => {
+                                                    setEditingFolderId(activeF.id);
+                                                    setEditingFolderTitle(activeF.title);
+                                                  }}
+                                                >
+                                                  Edit Folder
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  disabled={loading}
+                                                  className="btn-danger btn-sm"
+                                                  onClick={() => handleDeleteFolder(activeF.id, activeF.title)}
+                                                >
+                                                  Delete Folder
+                                                </button>
+                                              </div>
+                                            </>
+                                          )}
+                                        </div>
+
                                         <div className="resource-list">
-                                          {activeVideos.map((v, idx) => (
-                                            <div key={v.id} className="resource-row">
-                                              <div className="resource-info">
-                                                <span className="resource-index">{idx + 1}</span>
-                                                <div>
-                                                  <div className="resource-title">{v.title}</div>
-                                                  <div className="resource-sub">
-                                                    Sequence #{idx + 1} · {v.contentType || "video/mp4"}
+                                          <div className="muted-sm" style={{ fontWeight: 600 }}>
+                                            Lectures ({(activeF.videos || []).length})
+                                          </div>
+                                          {(activeF.videos || []).length === 0 ? (
+                                            <div className="muted-sm">No video lectures uploaded yet.</div>
+                                          ) : (
+                                            activeF.videos.map((v, idx) => (
+                                              <div key={v.id} className="resource-row">
+                                                <div className="resource-info">
+                                                  <span className="resource-index">{idx + 1}</span>
+                                                  <div>
+                                                    <div className="resource-title">{v.title}</div>
+                                                    <div className="resource-sub">Lecture Video</div>
                                                   </div>
                                                 </div>
+                                                <button
+                                                  type="button"
+                                                  disabled={loading}
+                                                  className="btn-danger btn-sm"
+                                                  onClick={() => handleDeleteLectureItem("videos", v.id, v.title)}
+                                                >
+                                                  Delete
+                                                </button>
                                               </div>
-                                              <span className="leaf-tag leaf-video">LECTURE {idx + 1}</span>
-                                            </div>
-                                          ))}
+                                            ))
+                                            )}
                                         </div>
-                                      );
-                                    })()}
-                                  </div>
-                                </details>
+                                      </div>
+                                    );
+                                  })()}
+                                </div>
                               </div>
                             </div>
                           </details>
@@ -1233,7 +1524,7 @@ function AuthWorkspace() {
                                   const nextSeq = (activeFolderObj?.videos?.length || 0) + 1;
                                   return (
                                     <>
-                                      <span>Upload Video (Sequential Lecture)</span>
+                                      <span>Upload Lecture (Video + Optional PDF Notes)</span>
                                       <span className="batch-pill">Next: Lecture #{nextSeq}</span>
                                     </>
                                   );
@@ -1258,12 +1549,15 @@ function AuthWorkspace() {
                                           onChange={(e) => setVideoTitle(e.target.value)}
                                           placeholder={`Lecture ${nextSeq} title (optional)`}
                                         />
-                                        <input
-                                          type="file"
-                                          accept="video/mp4,video/webm,.mp4,.webm"
-                                          required
-                                          onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
-                                        />
+                                        <label className="form">
+                                          <span className="muted-sm">Lecture Video (MP4 / WebM — Required)</span>
+                                          <input
+                                            type="file"
+                                            accept="video/mp4,video/webm,.mp4,.webm"
+                                            required
+                                            onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
+                                          />
+                                        </label>
                                         {(activeFolderObj?.videos || []).length > 0 && (
                                           <div className="muted-sm">
                                             Current sequence:{" "}
@@ -1286,7 +1580,7 @@ function AuthWorkspace() {
 
                             <details className="collapsible-panel">
                               <summary className="collapsible-summary">
-                                <span>Upload PDF Notes</span>
+                                <span>Upload Standalone PDF Only</span>
                                 <span className="batch-pill">PDF</span>
                               </summary>
                               <div className="collapsible-content">
@@ -1295,7 +1589,7 @@ function AuthWorkspace() {
                                     type="text"
                                     value={pdfTitle}
                                     onChange={(e) => setPdfTitle(e.target.value)}
-                                    placeholder="PDF title"
+                                    placeholder="Standalone PDF title"
                                   />
                                   <input
                                     type="file"
@@ -1304,7 +1598,7 @@ function AuthWorkspace() {
                                     onChange={(e) => setPdfFile(e.target.files?.[0] || null)}
                                   />
                                   <button type="submit" disabled={loading || !pdfFile} className="btn-primary btn-full">
-                                    {loading ? "Uploading..." : "Upload PDF"}
+                                    {loading ? "Uploading..." : "Upload Standalone PDF"}
                                   </button>
                                 </form>
                               </div>
@@ -1334,28 +1628,94 @@ function AuthWorkspace() {
                                       placeholder="Pass %"
                                     />
                                   </div>
-                                  <input
-                                    type="text"
-                                    required
-                                    value={questionPrompt}
-                                    onChange={(e) => setQuestionPrompt(e.target.value)}
-                                    placeholder="Question prompt"
-                                  />
-                                  <div className="two-col">
-                                    <input
-                                      type="text"
-                                      value={questionOptionsText}
-                                      onChange={(e) => setQuestionOptionsText(e.target.value)}
-                                      placeholder="Opt1, Opt2, Opt3"
-                                    />
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      value={correctOptionIdx}
-                                      onChange={(e) => setCorrectOptionIdx(e.target.value)}
-                                      placeholder="Correct index (0)"
-                                    />
-                                  </div>
+
+                                  {quizQuestions.map((q, qIdx) => (
+                                    <div key={qIdx} className="mini-card" style={{ display: "grid", gap: 8, padding: 12 }}>
+                                      <div className="section-head" style={{ margin: 0 }}>
+                                        <strong>Question {qIdx + 1} (4 Options · 1 True)</strong>
+                                        {quizQuestions.length > 1 && (
+                                          <button
+                                            type="button"
+                                            className="btn-danger btn-sm"
+                                            onClick={() => removeDraftQuestion(qIdx)}
+                                          >
+                                            Remove
+                                          </button>
+                                        )}
+                                      </div>
+
+                                      <input
+                                        type="text"
+                                        required
+                                        value={q.prompt}
+                                        onChange={(e) =>
+                                          updateDraftQuestion(qIdx, (prev) => ({ ...prev, prompt: e.target.value }))
+                                        }
+                                        placeholder={`Enter question ${qIdx + 1}`}
+                                      />
+
+                                      <div className="two-col">
+                                        {[0, 1, 2, 3].map((optIdx) => (
+                                          <input
+                                            key={optIdx}
+                                            type="text"
+                                            required
+                                            value={q.options?.[optIdx] || ""}
+                                            onChange={(e) =>
+                                              updateDraftQuestion(qIdx, (prev) => {
+                                                const nextOpts = [...(prev.options || ["", "", "", ""])];
+                                                nextOpts[optIdx] = e.target.value;
+                                                return { ...prev, options: nextOpts };
+                                              })
+                                            }
+                                            placeholder={`Option ${optIdx + 1}`}
+                                          />
+                                        ))}
+                                      </div>
+
+                                      <label className="form">
+                                        <span className="muted-sm">Which option is True?</span>
+                                        <select
+                                          className="batch-select"
+                                          value={q.correctOptionIndex}
+                                          onChange={(e) =>
+                                            updateDraftQuestion(qIdx, (prev) => ({
+                                              ...prev,
+                                              correctOptionIndex: Number(e.target.value),
+                                            }))
+                                          }
+                                        >
+                                          {[0, 1, 2, 3].map((optIdx) => (
+                                            <option key={optIdx} value={optIdx}>
+                                              Option {optIdx + 1} is True
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+
+                                      <label className="form">
+                                        <span className="muted-sm" style={{ fontWeight: 600 }}>
+                                          Reason / Explanation (why true is right &amp; others are wrong):
+                                        </span>
+                                        <textarea
+                                          rows={3}
+                                          value={q.explanation || ""}
+                                          onChange={(e) =>
+                                            updateDraftQuestion(qIdx, (prev) => ({
+                                              ...prev,
+                                              explanation: e.target.value,
+                                            }))
+                                          }
+                                          placeholder="Write full explanation for this question..."
+                                        />
+                                      </label>
+                                    </div>
+                                  ))}
+
+                                  <button type="button" onClick={addDraftQuestion} className="btn-secondary btn-full">
+                                    + Add Another Question
+                                  </button>
+
                                   <button type="submit" disabled={loading} className="btn-primary btn-full">
                                     {loading ? "Saving..." : "Add Quiz"}
                                   </button>

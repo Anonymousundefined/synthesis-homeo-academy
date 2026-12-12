@@ -132,4 +132,162 @@ public class AuthService : IAuthService
         var activeSession = await _redis.StringGetAsync(SessionKey(userId));
         return activeSession.HasValue && activeSession.ToString() == sessionId;
     }
+
+    public async Task<AuthResponse> UpdateProfileAsync(Guid userId, UpdateProfileRequest request)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new InvalidOperationException("User account not found.");
+
+        var newName = request.FullName?.Trim() ?? "";
+        var newEmail = request.Email?.Trim().ToLowerInvariant() ?? "";
+        var newPhone = request.PhoneNumber?.Trim() ?? "";
+
+        if (string.IsNullOrWhiteSpace(newName))
+            throw new InvalidOperationException("Full name is required.");
+        if (string.IsNullOrWhiteSpace(newEmail) || !newEmail.Contains("@"))
+            throw new InvalidOperationException("A valid email address is required.");
+        if (string.IsNullOrWhiteSpace(newPhone))
+            throw new InvalidOperationException("Phone number is required.");
+
+        var emailChanged = !string.Equals(user.Email, newEmail, StringComparison.OrdinalIgnoreCase);
+        var passwordChanged = !string.IsNullOrWhiteSpace(request.NewPassword);
+
+        if (emailChanged || passwordChanged)
+        {
+            if (string.IsNullOrWhiteSpace(request.CurrentPassword) ||
+                !BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+            {
+                throw new InvalidOperationException("Current password is required and must be correct to change email or password.");
+            }
+        }
+
+        if (emailChanged && await _db.Users.AnyAsync(u => u.Email == newEmail && u.Id != userId))
+            throw new InvalidOperationException("That email address is already in use.");
+
+        if (!string.Equals(user.PhoneNumber, newPhone, StringComparison.Ordinal) &&
+            await _db.Users.AnyAsync(u => u.PhoneNumber == newPhone && u.Id != userId))
+            throw new InvalidOperationException("That phone number is already in use.");
+
+        if (passwordChanged)
+        {
+            if (request.NewPassword!.Trim().Length < 6)
+                throw new InvalidOperationException("New password must be at least 6 characters.");
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.NewPassword.Trim());
+        }
+
+        user.FullName = newName;
+        user.Email = newEmail;
+        user.PhoneNumber = newPhone;
+
+        await _db.SaveChangesAsync();
+        return await IssueAuthAsync(user);
+    }
+
+    private static string EmailChangeOtpKey(Guid userId, string newEmail) => $"otp:user:email-change:{userId}:{newEmail}";
+
+    public async Task<object?> GetUserProfileAsync(Guid userId)
+    {
+        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+        if (user is null) return null;
+        return new
+        {
+            UserId = user.Id,
+            user.FullName,
+            user.Email,
+            user.PhoneNumber,
+            Role = user.Role.ToString()
+        };
+    }
+
+    public async Task<AuthResponse> UpdateNameAsync(Guid userId, UpdateNameRequest request)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new InvalidOperationException("User not found.");
+
+        var name = request.FullName?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(name))
+            throw new InvalidOperationException("Full name is required.");
+
+        user.FullName = name;
+        await _db.SaveChangesAsync();
+        return await IssueAuthAsync(user);
+    }
+
+    public async Task<AuthResponse> UpdatePhoneAsync(Guid userId, UpdatePhoneRequest request)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new InvalidOperationException("User not found.");
+
+        var phone = request.PhoneNumber?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(phone))
+            throw new InvalidOperationException("Phone number is required.");
+
+        if (!string.Equals(user.PhoneNumber, phone, StringComparison.Ordinal) &&
+            await _db.Users.AnyAsync(u => u.PhoneNumber == phone && u.Id != userId))
+            throw new InvalidOperationException("That phone number is already registered to another account.");
+
+        user.PhoneNumber = phone;
+        await _db.SaveChangesAsync();
+        return await IssueAuthAsync(user);
+    }
+
+    public async Task SendEmailChangeOtpAsync(Guid userId, SendEmailChangeOtpRequest request)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new InvalidOperationException("User not found.");
+
+        var newEmail = request.NewEmail?.Trim().ToLowerInvariant() ?? "";
+        if (string.IsNullOrWhiteSpace(newEmail) || !newEmail.Contains("@"))
+            throw new InvalidOperationException("Enter a valid new email address.");
+
+        if (string.Equals(user.Email, newEmail, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("New email must be different from your current email.");
+
+        if (await _db.Users.AnyAsync(u => u.Email == newEmail && u.Id != userId))
+            throw new InvalidOperationException("That email address is already registered.");
+
+        var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+        await _redis.StringSetAsync(EmailChangeOtpKey(userId, newEmail), otp, TimeSpan.FromMinutes(5));
+        await _emailSender.SendOtpEmailAsync(newEmail, otp);
+    }
+
+    public async Task<AuthResponse> VerifyEmailChangeOtpAsync(Guid userId, VerifyEmailChangeOtpRequest request)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new InvalidOperationException("User not found.");
+
+        var newEmail = request.NewEmail?.Trim().ToLowerInvariant() ?? "";
+        var key = EmailChangeOtpKey(userId, newEmail);
+
+        var storedOtp = await _redis.StringGetAsync(key);
+        if (!storedOtp.HasValue || storedOtp.ToString() != request.Otp.Trim())
+            throw new InvalidOperationException("Invalid or expired OTP.");
+
+        if (await _db.Users.AnyAsync(u => u.Email == newEmail && u.Id != userId))
+            throw new InvalidOperationException("That email address is already registered.");
+
+        user.Email = newEmail;
+        await _db.SaveChangesAsync();
+        await _redis.KeyDeleteAsync(key);
+
+        return await IssueAuthAsync(user);
+    }
+
+    public async Task<AuthResponse> UpdatePasswordAsync(Guid userId, UpdatePasswordRequest request)
+    {
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId)
+            ?? throw new InvalidOperationException("User not found.");
+
+        if (string.IsNullOrWhiteSpace(request.CurrentPassword) ||
+            !BCrypt.Net.BCrypt.Verify(request.CurrentPassword, user.PasswordHash))
+            throw new InvalidOperationException("Current password is incorrect.");
+
+        var nextPass = request.NewPassword?.Trim() ?? "";
+        if (nextPass.Length < 6)
+            throw new InvalidOperationException("New password must be at least 6 characters.");
+
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(nextPass);
+        await _db.SaveChangesAsync();
+        return await IssueAuthAsync(user);
+    }
 }

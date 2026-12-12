@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211122554_AddCourseEnrollments";
+    public override string LastMigrationId => "20261212193932_AddPaymentReceipts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -147,9 +147,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("UploadedByTeacherId")
                     .HasColumnType("uuid");
 
+                b.Property<Guid?>("VideoId")
+                    .HasColumnType("uuid");
+
                 b.HasKey("Id");
 
                 b.HasIndex("FolderId");
+
+                b.HasIndex("VideoId");
 
                 b.ToTable("CoursePdfs");
             });
@@ -243,6 +248,59 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("FolderId");
 
                 b.ToTable("CourseVideos");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.PaymentReceipt", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<decimal>("AmountPaid")
+                    .HasColumnType("decimal(10,2)");
+
+                b.Property<Guid>("CourseId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("CourseTitle")
+                    .IsRequired()
+                    .HasMaxLength(250)
+                    .HasColumnType("character varying(250)");
+
+                b.Property<string>("Currency")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("character varying(10)");
+
+                b.Property<DateTime>("PaidAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("RazorpayOrderId")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("RazorpayPaymentId")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("ReceiptNumber")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid>("StudentId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CourseId");
+
+                b.HasIndex("StudentId", "RazorpayPaymentId")
+                    .IsUnique();
+
+                b.ToTable("PaymentReceipts");
             });
 
         modelBuilder.Entity("SynthesisAcademy.Domain.Entities.QuizQuestion", b =>
@@ -358,7 +416,14 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
 
+                b.HasOne("SynthesisAcademy.Domain.Entities.CourseVideo", "Video")
+                    .WithMany()
+                    .HasForeignKey("VideoId")
+                    .OnDelete(DeleteBehavior.SetNull);
+
                 b.Navigation("Folder");
+
+                b.Navigation("Video");
             });
 
         modelBuilder.Entity("SynthesisAcademy.Domain.Entities.CourseQuiz", b =>
@@ -400,6 +465,25 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Folder");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.PaymentReceipt", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.Course", "Course")
+                    .WithMany()
+                    .HasForeignKey("CourseId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("SynthesisAcademy.Domain.Entities.User", "Student")
+                    .WithMany()
+                    .HasForeignKey("StudentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Course");
+
+                b.Navigation("Student");
             });
 
         modelBuilder.Entity("SynthesisAcademy.Domain.Entities.QuizQuestion", b =>

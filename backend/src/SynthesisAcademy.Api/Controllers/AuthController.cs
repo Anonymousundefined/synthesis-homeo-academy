@@ -96,7 +96,81 @@ public class AuthController : ControllerBase
             UserId = User.FindFirstValue(JwtRegisteredClaimNames.Sub),
             Email = User.FindFirstValue(JwtRegisteredClaimNames.Email),
             FullName = User.FindFirstValue("name"),
+            PhoneNumber = User.FindFirstValue("phone_number"),
             Role = User.FindFirstValue("role")
         });
+    }
+
+    [Authorize]
+    [HttpPut("profile")]
+    public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileRequest request)
+    {
+        var sub = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(sub, out var userId))
+            return Unauthorized();
+
+        try
+        {
+            var result = await _authService.UpdateProfileAsync(userId, request);
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [Authorize]
+    [HttpPut("profile/name")]
+    public async Task<IActionResult> UpdateName([FromBody] UpdateNameRequest request)
+    {
+        var sub = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(sub, out var userId)) return Unauthorized();
+        try { return Ok(await _authService.UpdateNameAsync(userId, request)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [Authorize]
+    [HttpPut("profile/phone")]
+    public async Task<IActionResult> UpdatePhone([FromBody] UpdatePhoneRequest request)
+    {
+        var sub = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(sub, out var userId)) return Unauthorized();
+        try { return Ok(await _authService.UpdatePhoneAsync(userId, request)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [Authorize]
+    [HttpPost("profile/email/send-otp")]
+    public async Task<IActionResult> SendEmailChangeOtp([FromBody] SendEmailChangeOtpRequest request)
+    {
+        var sub = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(sub, out var userId)) return Unauthorized();
+        try
+        {
+            await _authService.SendEmailChangeOtpAsync(userId, request);
+            return Ok(new { message = "Verification OTP sent to your new email." });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [Authorize]
+    [HttpPut("profile/email/verify")]
+    public async Task<IActionResult> VerifyEmailChangeOtp([FromBody] VerifyEmailChangeOtpRequest request)
+    {
+        var sub = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(sub, out var userId)) return Unauthorized();
+        try { return Ok(await _authService.VerifyEmailChangeOtpAsync(userId, request)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
+    }
+
+    [Authorize]
+    [HttpPut("profile/password")]
+    public async Task<IActionResult> UpdatePassword([FromBody] UpdatePasswordRequest request)
+    {
+        var sub = User.FindFirstValue(JwtRegisteredClaimNames.Sub);
+        if (!Guid.TryParse(sub, out var userId)) return Unauthorized();
+        try { return Ok(await _authService.UpdatePasswordAsync(userId, request)); }
+        catch (InvalidOperationException ex) { return BadRequest(new { message = ex.Message }); }
     }
 }

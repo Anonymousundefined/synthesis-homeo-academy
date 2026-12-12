@@ -97,4 +97,26 @@ public class S3ObjectStorageService : IObjectStorageService
 
         return response.ResponseStream;
     }
+
+    public async Task DeleteObjectAsync(
+        string bucketName,
+        string objectKey,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(bucketName) || string.IsNullOrWhiteSpace(objectKey))
+            return;
+
+        try
+        {
+            await _s3Client.DeleteObjectAsync(new DeleteObjectRequest
+            {
+                BucketName = bucketName,
+                Key = objectKey
+            }, cancellationToken);
+        }
+        catch
+        {
+            // Ignore missing object errors during cleanup
+        }
+    }
 }

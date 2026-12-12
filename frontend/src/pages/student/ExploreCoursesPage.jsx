@@ -13,24 +13,19 @@ export default function ExploreCoursesPage({
   const filtered = courses.filter((c) => {
     const matchesQuery =
       !search.trim() ||
-      c.title.toLowerCase().includes(search.trim().toLowerCase()) ||
-      (c.description || "").toLowerCase().includes(search.trim().toLowerCase());
+      c.title.toLowerCase().includes(search.trim().toLowerCase());
+    const isPaid = Number(c.price) > 0;
     const matchesPrice =
       priceFilter === "all" ||
-      (priceFilter === "free" && (!c.price || c.price <= 0)) ||
-      (priceFilter === "paid" && c.price > 0);
+      (priceFilter === "free" && !isPaid) ||
+      (priceFilter === "paid" && isPaid);
     return matchesQuery && matchesPrice;
   });
 
   return (
     <section className="auth-card">
       <div className="section-head">
-        <div>
-          <h2 className="section-title" style={{ margin: 0 }}>Explore Courses</h2>
-          <p className="muted-sm">
-            Enroll in any batch to unlock its topic folders, recorded lectures, and PDF notes.
-          </p>
-        </div>
+        <h2 className="section-title" style={{ margin: 0 }}>Explore Courses</h2>
         <div className="pill-filter">
           <button
             type="button"
@@ -62,16 +57,17 @@ export default function ExploreCoursesPage({
           className="search-input"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search courses by title or topic..."
+          placeholder="Search courses..."
         />
       </div>
 
       {filtered.length === 0 ? (
-        <div className="empty-card">No courses match your current search or filter.</div>
+        <div className="empty-card">No matching courses found.</div>
       ) : (
         <div className="course-grid">
           {filtered.map((course) => {
             const enrolled = enrolledCourseIds.includes(course.id);
+            const isPaid = Number(course.price) > 0;
             const folderCount = course.folders?.length || 0;
             const videoCount = (course.folders || []).reduce(
               (sum, f) => sum + (f.videos?.length || 0),
@@ -83,21 +79,20 @@ export default function ExploreCoursesPage({
             );
 
             return (
-              <div key={course.id} className="course-card">
+              <div key={course.id} className="course-card clean-card">
                 <div className="course-card-top">
-                  <span className="batch-pill">{enrolled ? "ENROLLED" : "AVAILABLE"}</span>
-                  <span className="price-tag">{course.price > 0 ? `₹${course.price}` : "FREE"}</span>
+                  <span className="batch-pill">
+                    {enrolled ? "UNLOCKED" : isPaid ? "LOCKED · PAID" : "LOCKED · FREE"}
+                  </span>
+                  <span className="price-tag">{isPaid ? `₹${course.price}` : "FREE"}</span>
                 </div>
                 <strong className="course-card-title">{course.title}</strong>
-                {course.description && (
-                  <p className="muted-sm line-clamp-2">{course.description}</p>
-                )}
                 <div className="course-stats">
-                  <span>📁 {folderCount} Folders</span>
+                  <span>{folderCount} Folders</span>
                   <span>·</span>
-                  <span>🎬 {videoCount} Videos</span>
+                  <span>{videoCount} Videos</span>
                   <span>·</span>
-                  <span>📄 {pdfCount} PDFs</span>
+                  <span>{pdfCount} PDFs</span>
                 </div>
                 <div className="course-card-foot">
                   <span className="faculty-chip">
@@ -111,7 +106,7 @@ export default function ExploreCoursesPage({
                       className="btn-primary btn-sm"
                       onClick={() => onOpenClassroom(course.id)}
                     >
-                      Open Classroom
+                      Open
                     </button>
                   ) : (
                     <button
@@ -120,7 +115,7 @@ export default function ExploreCoursesPage({
                       className="btn-primary btn-sm"
                       onClick={() => onEnroll(course.id, true)}
                     >
-                      Enroll Now
+                      {isPaid ? `Buy Course (₹${course.price})` : "Buy Course (Free)"}
                     </button>
                   )}
                 </div>

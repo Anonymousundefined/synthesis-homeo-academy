@@ -25,6 +25,14 @@ public record CreateFolderRequest(
     int SortOrder = 0
 );
 
+public record UpdateFolderRequest(
+    [Required] string Title
+);
+
+public record ReorderFoldersRequest(
+    [Required] List<Guid> OrderedFolderIds
+);
+
 public record QuizQuestionInput(
     [Required] string Prompt,
     [Required] List<string> Options,
@@ -37,21 +45,23 @@ public record CreateQuizRequest(
     [Required] List<QuizQuestionInput> Questions
 );
 
+public record PdfItemDto(
+    Guid Id,
+    string Title,
+    string ObjectKey,
+    long SizeBytes,
+    DateTime CreatedAtUtc,
+    Guid? VideoId = null
+);
+
 public record VideoItemDto(
     Guid Id,
     string Title,
     string ObjectKey,
     string ContentType,
     long SizeBytes,
-    DateTime CreatedAtUtc
-);
-
-public record PdfItemDto(
-    Guid Id,
-    string Title,
-    string ObjectKey,
-    long SizeBytes,
-    DateTime CreatedAtUtc
+    DateTime CreatedAtUtc,
+    PdfItemDto? AttachedPdf = null
 );
 
 public record QuizQuestionDto(

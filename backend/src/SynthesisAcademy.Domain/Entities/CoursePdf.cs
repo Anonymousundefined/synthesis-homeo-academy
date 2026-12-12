@@ -6,6 +6,9 @@ public class CoursePdf
     public Guid FolderId { get; set; }
     public CourseFolder Folder { get; set; } = null!;
 
+    public Guid? VideoId { get; set; }
+    public CourseVideo? Video { get; set; }
+
     public string Title { get; set; } = string.Empty;
     public string Bucket { get; set; } = string.Empty;
     public string ObjectKey { get; set; } = string.Empty;

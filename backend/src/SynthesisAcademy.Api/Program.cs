@@ -14,6 +14,14 @@ JwtSecurityTokenHandler.DefaultInboundClaimTypeMap.Clear();
 
 var builder = WebApplication.CreateBuilder(args);
 
+var portEnv = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(portEnv) && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{portEnv}");
+}
+
+
+
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
@@ -72,6 +80,11 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
+var configuredOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? string.Empty)
+    .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    .Select(o => o.TrimEnd('/'))
+    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("FrontendPolicy", policy =>
@@ -79,7 +92,10 @@ builder.Services.AddCors(options =>
         {
             if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
                 return false;
-            return uri.IsLoopback;
+            if (uri.IsLoopback)
+                return true;
+            var normalized = origin.TrimEnd('/');
+            return configuredOrigins.Contains(normalized);
         })
         .AllowAnyHeader()
         .AllowAnyMethod());

@@ -63,6 +63,50 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function updateProfile(payload) {
+    if (!auth?.token) throw new Error("Not authenticated");
+    const data = await authApi.updateProfile(payload, auth.token);
+    setAuth((prev) => ({
+      ...prev,
+      ...data,
+      phoneNumber: payload.phoneNumber,
+    }));
+    return data;
+  }
+
+    async function applyUpdatedAuth(data, extra = {}) {
+    setAuth((prev) => ({
+      ...prev,
+      ...data,
+      ...extra,
+    }));
+    return data;
+  }
+
+  async function updateName(fullName) {
+    const data = await authApi.updateName(fullName, auth.token);
+    return applyUpdatedAuth(data);
+  }
+
+  async function updatePhone(phoneNumber) {
+    const data = await authApi.updatePhone(phoneNumber, auth.token);
+    return applyUpdatedAuth(data, { phoneNumber });
+  }
+
+  async function sendEmailChangeOtp(newEmail) {
+    return authApi.sendEmailChangeOtp(newEmail, auth.token);
+  }
+
+  async function verifyEmailChangeOtp(newEmail, otp) {
+    const data = await authApi.verifyEmailChangeOtp(newEmail, otp, auth.token);
+    return applyUpdatedAuth(data);
+  }
+
+  async function updatePassword(currentPassword, newPassword) {
+    const data = await authApi.updatePassword(currentPassword, newPassword, auth.token);
+    return applyUpdatedAuth(data);
+  }
+
   async function logout() {
     try {
       if (auth?.token) {
@@ -83,6 +127,12 @@ export function AuthProvider({ children }) {
         verifyAndRegisterStudent,
         createTeacher,
         checkSession,
+        updateName,
+        updatePhone,
+        sendEmailChangeOtp,
+        verifyEmailChangeOtp,
+        updatePassword,
+        updateProfile,
         logout,
       }}
     >

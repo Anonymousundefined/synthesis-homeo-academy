@@ -10,6 +10,7 @@ public class AppDbContext : DbContext
     public DbSet<User> Users => Set<User>();
     public DbSet<Course> Courses => Set<Course>();
     public DbSet<CourseEnrollment> CourseEnrollments => Set<CourseEnrollment>();
+    public DbSet<PaymentReceipt> PaymentReceipts => Set<PaymentReceipt>();
     public DbSet<CourseTeacher> CourseTeachers => Set<CourseTeacher>();
     public DbSet<CourseFolder> CourseFolders => Set<CourseFolder>();
     public DbSet<CourseVideo> CourseVideos => Set<CourseVideo>();
@@ -80,6 +81,7 @@ public class AppDbContext : DbContext
             entity.HasKey(p => p.Id);
             entity.Property(p => p.Title).IsRequired().HasMaxLength(200);
             entity.Property(p => p.ObjectKey).IsRequired().HasMaxLength(500);
+            entity.HasOne(p => p.Video).WithMany().HasForeignKey(p => p.VideoId).OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<CourseQuiz>(entity =>
@@ -101,6 +103,20 @@ public class AppDbContext : DbContext
             e.HasIndex(x => new { x.CourseId, x.StudentId }).IsUnique();
             e.HasOne(x => x.Course).WithMany().HasForeignKey(x => x.CourseId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Student).WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PaymentReceipt>(r =>
+        {
+            r.HasKey(x => x.Id);
+            r.HasIndex(x => new { x.StudentId, x.RazorpayPaymentId }).IsUnique();
+            r.Property(x => x.ReceiptNumber).IsRequired().HasMaxLength(64);
+            r.Property(x => x.CourseTitle).IsRequired().HasMaxLength(250);
+            r.Property(x => x.AmountPaid).HasColumnType("decimal(10,2)");
+            r.Property(x => x.Currency).IsRequired().HasMaxLength(10);
+            r.Property(x => x.RazorpayOrderId).IsRequired().HasMaxLength(100);
+            r.Property(x => x.RazorpayPaymentId).IsRequired().HasMaxLength(100);
+            r.HasOne(x => x.Student).WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Cascade);
+            r.HasOne(x => x.Course).WithMany().HasForeignKey(x => x.CourseId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
