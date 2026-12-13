@@ -1558,6 +1558,14 @@ function AuthWorkspace() {
                                             onChange={(e) => setVideoFile(e.target.files?.[0] || null)}
                                           />
                                         </label>
+                                        <label className="form">
+                                          <span className="muted-sm">Attached PDF Notes (Optional)</span>
+                                          <input
+                                            type="file"
+                                            accept="application/pdf,.pdf"
+                                            onChange={(e) => setLecturePdfFile(e.target.files?.[0] || null)}
+                                          />
+                                        </label>
                                         {(activeFolderObj?.videos || []).length > 0 && (
                                           <div className="muted-sm">
                                             Current sequence:{" "}
