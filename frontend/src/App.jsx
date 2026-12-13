@@ -782,7 +782,7 @@ function AuthWorkspace() {
     resetMessages();
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/admin/teachers`, {
+      const res = await fetch(`${API_BASE}/api/auth/admin/create-teacher`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
