@@ -1151,7 +1151,7 @@ export default function TestSeriesWorkspace({
                     key={folder.id}
                     className="collapsible-panel"
                     open={folderOpen}
-                    onToggle={(e) => setExpandedFolders((prev) => ({ ...prev, [folder.id]: e.currentTarget.open }))}
+                    onToggle={(e) => setExpandedFolders((prev) => ({ ...prev, [folder.id]: Boolean(e.currentTarget?.open) }))}
                   >
                     <summary className="collapsible-summary">
                       <span>📁 {folder.title}</span>
@@ -1176,7 +1176,7 @@ export default function TestSeriesWorkspace({
                               className="collapsible-panel"
                               open={subOpen}
                               onToggle={(e) =>
-                                setExpandedSubfolders((prev) => ({ ...prev, [sub.id]: e.currentTarget.open }))
+                                setExpandedSubfolders((prev) => ({ ...prev, [sub.id]: Boolean(e.currentTarget?.open) }))
                               }
                             >
                               <summary className="collapsible-summary">
