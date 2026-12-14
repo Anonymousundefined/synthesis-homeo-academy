@@ -86,7 +86,11 @@ export default function StudentProfilePage({
 
   useEffect(() => {
     const jwt = resolveJwt(auth, token);
-    if (!jwt) return;
+    if (!jwt || auth?.role !== "Student") {
+      setReceipts([]);
+      setLoadingReceipts(false);
+      return;
+    }
     let active = true;
     setLoadingReceipts(true);
     fetch(`${API_BASE}/api/payments/my-receipts`, {
@@ -273,10 +277,12 @@ export default function StudentProfilePage({
           <span>Enrolled Batches</span>
           <strong>{enrolledCount}</strong>
         </div>
-        <div className="stat-tile">
-          <span>Payment Invoices</span>
-          <strong>{receipts.length}</strong>
-        </div>
+        {auth?.role === "Student" && (
+          <div className="stat-tile">
+            <span>Payment Invoices</span>
+            <strong>{receipts.length}</strong>
+          </div>
+        )}
       </div>
 
       {banner.text && (
@@ -465,6 +471,7 @@ export default function StudentProfilePage({
       </div>
 
       {/* Saved Payment Invoices / Receipts Section */}
+      {auth?.role === "Student" && (
       <div style={{ marginTop: 22 }}>
         <h3 className="section-title" style={{ marginBottom: 10 }}>Payment Receipts &amp; Invoices (PDF)</h3>
         {loadingReceipts ? (
@@ -511,6 +518,7 @@ export default function StudentProfilePage({
           </div>
         )}
       </div>
+      )}
 
       <div className="actions" style={{ marginTop: 18 }}>
         <button type="button" onClick={onCheckSession} disabled={loading} className="btn-secondary">
