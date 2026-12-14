@@ -6,6 +6,7 @@ import MyBatchesPage from "./pages/student/MyBatchesPage";
 import ClassroomPage from "./pages/student/ClassroomPage";
 import ExploreCoursesPage from "./pages/student/ExploreCoursesPage";
 import StudentProfilePage from "./pages/student/StudentProfilePage";
+import TestSeriesWorkspace from "./pages/TestSeriesWorkspace";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5032";
 
@@ -1190,6 +1191,17 @@ function AuthWorkspace() {
                 loading={loading}
               />
             )}
+
+            {studentSection === "test-series" && (
+              <TestSeriesWorkspace
+                apiBase={API_BASE}
+                token={activeJwt}
+                role={auth.role}
+                teachers={teachers}
+                onNotify={setStatusMessage}
+                onError={setErrorMessage}
+              />
+            )}
           </StudentLayout>
         ) : (
           <div className="stack">
@@ -1200,6 +1212,13 @@ function AuthWorkspace() {
                 onClick={() => setStaffTab("courses")}
               >
                 Courses
+              </button>
+              <button
+                type="button"
+                className={`tab-btn ${staffTab === "test-series" ? "tab-active" : ""}`}
+                onClick={() => setStaffTab("test-series")}
+              >
+                Test Series
               </button>
               <button
                 type="button"
@@ -1218,6 +1237,17 @@ function AuthWorkspace() {
                 onLogout={handleLogout}
                 loading={loading}
               />
+            ) : staffTab === "test-series" ? (
+              <section className="auth-card">
+                <TestSeriesWorkspace
+                  apiBase={API_BASE}
+                  token={activeJwt}
+                  role={auth.role}
+                  teachers={teachers}
+                  onNotify={setStatusMessage}
+                  onError={setErrorMessage}
+                />
+              </section>
             ) : (
               <section className="auth-card">
                 <div className="section-head">

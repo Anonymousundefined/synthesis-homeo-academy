@@ -32,6 +32,7 @@ builder.Services.AddScoped<JwtTokenGenerator>();
 builder.Services.AddHttpClient<IEmailSender, BrevoEmailSender>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ICourseService, CourseService>();
+builder.Services.AddScoped<ITestSeriesService, TestSeriesService>();
 builder.Services.AddScoped<IObjectStorageService, S3ObjectStorageService>();
 
 var jwtSecret = builder.Configuration["Jwt:Secret"]!;

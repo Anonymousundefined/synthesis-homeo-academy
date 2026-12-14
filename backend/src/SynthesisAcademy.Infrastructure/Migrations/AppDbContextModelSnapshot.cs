@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261212193932_AddPaymentReceipts";
+    public override string LastMigrationId => "20261214200143_AddTestSeriesModule";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -331,6 +331,309 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("QuizQuestions");
             });
 
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestAttempt", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<int>("AttemptNumber")
+                    .HasColumnType("integer");
+
+                b.Property<bool>("AutoSubmitted")
+                    .HasColumnType("boolean");
+
+                b.Property<int>("CorrectCount")
+                    .HasColumnType("integer");
+
+                b.Property<DateTime>("ExpiresAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("IncorrectCount")
+                    .HasColumnType("integer");
+
+                b.Property<decimal>("MaxScore")
+                    .HasColumnType("decimal(10,2)");
+
+                b.Property<decimal>("Score")
+                    .HasColumnType("decimal(10,2)");
+
+                b.Property<DateTime>("StartedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("StudentId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime?>("SubmittedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("TestItemId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("UnansweredCount")
+                    .HasColumnType("integer");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StudentId");
+
+                b.HasIndex("TestItemId", "StudentId", "AttemptNumber");
+
+                b.ToTable("TestAttempts");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestAttemptAnswer", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("AttemptId")
+                    .HasColumnType("uuid");
+
+                b.Property<bool?>("IsCorrect")
+                    .HasColumnType("boolean");
+
+                b.Property<decimal>("MarksAwarded")
+                    .HasColumnType("decimal(8,2)");
+
+                b.Property<Guid>("QuestionId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("SubmittedAnswer")
+                    .HasColumnType("text");
+
+                b.HasKey("Id");
+
+                b.HasIndex("QuestionId");
+
+                b.HasIndex("AttemptId", "QuestionId")
+                    .IsUnique();
+
+                b.ToTable("TestAttemptAnswers");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestItem", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(1500)
+                    .HasColumnType("character varying(1500)");
+
+                b.Property<int>("DurationMinutes")
+                    .HasColumnType("integer");
+
+                b.Property<bool>("IsPublished")
+                    .HasColumnType("boolean");
+
+                b.Property<decimal>("NegativeMarks")
+                    .HasColumnType("decimal(8,2)");
+
+                b.Property<decimal>("PositiveMarks")
+                    .HasColumnType("decimal(8,2)");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("SubfolderId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("SubfolderId");
+
+                b.ToTable("TestItems");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestQuestion", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<string>("CorrectAnswer")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("character varying(2000)");
+
+                b.Property<decimal?>("CustomMarks")
+                    .HasColumnType("decimal(8,2)");
+
+                b.Property<decimal?>("CustomNegativeMarks")
+                    .HasColumnType("decimal(8,2)");
+
+                b.Property<string>("Explanation")
+                    .HasMaxLength(2000)
+                    .HasColumnType("character varying(2000)");
+
+                b.Property<string>("OptionsJson")
+                    .HasColumnType("text");
+
+                b.Property<string>("Prompt")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("character varying(2000)");
+
+                b.Property<string>("QuestionType")
+                    .IsRequired()
+                    .HasMaxLength(40)
+                    .HasColumnType("character varying(40)");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("TestItemId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TestItemId");
+
+                b.ToTable("TestQuestions");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeries", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("CreatedByAdminId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Description")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("character varying(2000)");
+
+                b.Property<bool>("IsPublished")
+                    .HasColumnType("boolean");
+
+                b.Property<decimal>("Price")
+                    .HasColumnType("decimal(10,2)");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.HasKey("Id");
+
+                b.ToTable("TestSeries");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesEnrollment", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("EnrolledAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("StudentId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("TestSeriesId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("StudentId");
+
+                b.HasIndex("TestSeriesId", "StudentId")
+                    .IsUnique();
+
+                b.ToTable("TestSeriesEnrollments");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesFolder", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("TestSeriesId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TestSeriesId");
+
+                b.ToTable("TestSeriesFolders");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesSubfolder", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("FolderId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("integer");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("FolderId");
+
+                b.ToTable("TestSeriesSubfolders");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesTeacher", b =>
+            {
+                b.Property<Guid>("TestSeriesId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("TeacherId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("AssignedAtUtc")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("TestSeriesId", "TeacherId");
+
+                b.HasIndex("TeacherId");
+
+                b.ToTable("TestSeriesTeachers");
+            });
+
         modelBuilder.Entity("SynthesisAcademy.Domain.Entities.User", b =>
             {
                 b.Property<Guid>("Id")
@@ -497,6 +800,126 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Quiz");
             });
 
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestAttempt", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.User", "Student")
+                    .WithMany()
+                    .HasForeignKey("StudentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestItem", "TestItem")
+                    .WithMany("Attempts")
+                    .HasForeignKey("TestItemId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Student");
+
+                b.Navigation("TestItem");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestAttemptAnswer", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestAttempt", "Attempt")
+                    .WithMany("Answers")
+                    .HasForeignKey("AttemptId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestQuestion", "Question")
+                    .WithMany()
+                    .HasForeignKey("QuestionId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.Navigation("Attempt");
+
+                b.Navigation("Question");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestItem", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestSeriesSubfolder", "Subfolder")
+                    .WithMany("Tests")
+                    .HasForeignKey("SubfolderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Subfolder");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestQuestion", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestItem", "TestItem")
+                    .WithMany("Questions")
+                    .HasForeignKey("TestItemId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("TestItem");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesEnrollment", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.User", "Student")
+                    .WithMany()
+                    .HasForeignKey("StudentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestSeries", "TestSeries")
+                    .WithMany("Enrollments")
+                    .HasForeignKey("TestSeriesId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Student");
+
+                b.Navigation("TestSeries");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesFolder", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestSeries", "TestSeries")
+                    .WithMany("Folders")
+                    .HasForeignKey("TestSeriesId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("TestSeries");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesSubfolder", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestSeriesFolder", "Folder")
+                    .WithMany("Subfolders")
+                    .HasForeignKey("FolderId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Folder");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesTeacher", b =>
+            {
+                b.HasOne("SynthesisAcademy.Domain.Entities.User", "Teacher")
+                    .WithMany()
+                    .HasForeignKey("TeacherId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("SynthesisAcademy.Domain.Entities.TestSeries", "TestSeries")
+                    .WithMany("AssignedTeachers")
+                    .HasForeignKey("TestSeriesId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Teacher");
+
+                b.Navigation("TestSeries");
+            });
+
         modelBuilder.Entity("SynthesisAcademy.Domain.Entities.Course", b =>
             {
                 b.Navigation("CourseTeachers");
@@ -516,6 +939,37 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("SynthesisAcademy.Domain.Entities.CourseQuiz", b =>
             {
                 b.Navigation("Questions");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestAttempt", b =>
+            {
+                b.Navigation("Answers");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestItem", b =>
+            {
+                b.Navigation("Attempts");
+
+                b.Navigation("Questions");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeries", b =>
+            {
+                b.Navigation("AssignedTeachers");
+
+                b.Navigation("Enrollments");
+
+                b.Navigation("Folders");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesFolder", b =>
+            {
+                b.Navigation("Subfolders");
+            });
+
+        modelBuilder.Entity("SynthesisAcademy.Domain.Entities.TestSeriesSubfolder", b =>
+            {
+                b.Navigation("Tests");
             });
 #pragma warning restore 612, 618
     }
