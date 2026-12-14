@@ -850,6 +850,7 @@ export default function TestSeriesWorkspace({
   const [marksSearch, setMarksSearch] = useState("");
   const [marksFilter, setMarksFilter] = useState("best");
   const [marksSort, setMarksSort] = useState("recent");
+  const [studentTab, setStudentTab] = useState("hierarchy");
 
   const examWindowRef = useRef(null);
   const submitHandlerRef = useRef(null);
@@ -1126,6 +1127,7 @@ export default function TestSeriesWorkspace({
         testTitle: latest.testTitle || testItem.title,
         testItemId: latest.testItemId || testItem.id,
       });
+      setStudentTab("results");
     } catch (err) {
       onError?.(err.message);
     } finally {
@@ -2204,42 +2206,6 @@ export default function TestSeriesWorkspace({
             </div>
           )}
 
-          {isStudent && pendingTestMeta && (
-            <div className="mini-card" style={{ marginBottom: 16, border: "1.5px solid #0f766e" }}>
-              <div className="banner-kicker">EXAM BRIEFING · NEW WINDOW &amp; FULL SCREEN</div>
-              <h3 style={{ margin: "4px 0" }}>{pendingTestMeta.title}</h3>
-              <div className="muted-sm">{detail.title} › {pendingTestMeta.pathLabel}</div>
-              {pendingTestMeta.description && (
-                <p className="muted-sm" style={{ marginTop: 8 }}>{pendingTestMeta.description}</p>
-              )}
-              <div className="course-stats" style={{ marginTop: 10 }}>
-                <span><strong>Duration:</strong> {pendingTestMeta.durationMinutes} mins</span>
-                <span>·</span>
-                <span><strong>Questions:</strong> {pendingTestMeta.questionCount}</span>
-                <span>·</span>
-                <span><strong>Marking:</strong> +{pendingTestMeta.positiveMarks} / -{pendingTestMeta.negativeMarks}</span>
-              </div>
-              <div className="actions" style={{ marginTop: 12 }}>
-                <button
-                  type="button"
-                  disabled={loading}
-                  className="btn-primary"
-                  onClick={handleConfirmAndStartExam}
-                >
-                  {loading ? "Starting..." : "Start"}
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  className="btn-secondary"
-                  onClick={() => setPendingTestMeta(null)}
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-
           {activeAttempt && !activeAttempt.submittedAtUtc && popupContainer &&
             createPortal(
               <ExamConsoleView
@@ -2274,27 +2240,45 @@ export default function TestSeriesWorkspace({
             </div>
           )}
 
-          <ResultAndSolutionsPanel
-            result={latestResult}
-            attemptHistory={attemptHistory}
-            onClose={() => setLatestResult(null)}
-          />
-
           {isStudent && (
-            <details className="collapsible-panel" open style={{ marginBottom: 14 }}>
-              <summary className="collapsible-summary">
-                <span>📋 Marks Board</span>
-                <span className="batch-pill">
-                  {new Set(studentSeriesAttempts.map((a) => a.testItemId)).size} Tests · {studentSeriesAttempts.length} Attempts
-                </span>
-              </summary>
-              <div className="collapsible-content" style={{ padding: 12 }}>
+            <div style={{ display: "flex", gap: 8, marginBottom: 14, borderBottom: "1px solid #e2e8f0", paddingBottom: 10 }}>
+              <button
+                type="button"
+                className={studentTab === "hierarchy" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                onClick={() => setStudentTab("hierarchy")}
+              >
+                Test Hierarchy
+              </button>
+              <button
+                type="button"
+                className={studentTab === "results" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                onClick={() => setStudentTab("results")}
+              >
+                Results ({studentSeriesAttempts.length})
+              </button>
+            </div>
+          )}
+
+          {isStudent && studentTab === "results" && (
+            <div style={{ display: "grid", gap: 14, marginBottom: 16 }}>
+              <ResultAndSolutionsPanel
+                result={latestResult}
+                attemptHistory={attemptHistory}
+                onClose={() => setLatestResult(null)}
+              />
+
+              <div className="mini-card">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, flexWrap: "wrap", gap: 8 }}>
+                  <strong>All Test Results</strong>
+                  <span className="batch-pill">
+                    {new Set(studentSeriesAttempts.map((a) => a.testItemId)).size} Tests · {studentSeriesAttempts.length} Attempts
+                  </span>
+                </div>
+
                 {loadingStudentAttempts ? (
-                  <div className="muted-sm">Loading marks board...</div>
+                  <div className="muted-sm">Loading test results...</div>
                 ) : studentSeriesAttempts.length === 0 ? (
-                  <div className="muted-sm">
-                    No test marks recorded in <strong>{detail.title}</strong> yet.
-                  </div>
+                  <div className="muted-sm">You have not submitted any test in this series yet.</div>
                 ) : (() => {
                   const uniqueTestsAttempted = new Set(studentSeriesAttempts.map((a) => a.testItemId)).size;
                   const totalScored = studentSeriesAttempts.reduce((acc, a) => acc + (Number(a.score) || 0), 0);
@@ -2307,7 +2291,6 @@ export default function TestSeriesWorkspace({
                     return Math.max(best, p);
                   }, 0);
 
-                  // Group attempts per test so we can show best or all attempts cleanly
                   const attemptsByTest = new Map();
                   for (const a of studentSeriesAttempts) {
                     const key = a.testItemId || a.testTitle;
@@ -2363,14 +2346,7 @@ export default function TestSeriesWorkspace({
 
                   return (
                     <div style={{ display: "grid", gap: 10 }}>
-                      {/* Compact Single-Row KPI Strip */}
-                      <div
-                        style={{
-                          display: "grid",
-                          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                          gap: 8,
-                        }}
-                      >
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
                         <div style={{ backgroundColor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px" }}>
                           <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Tests</div>
                           <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>{uniqueTestsAttempted}</div>
@@ -2389,7 +2365,6 @@ export default function TestSeriesWorkspace({
                         </div>
                       </div>
 
-                      {/* Compact Search, View & Sort Toolbar */}
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
                         <input
                           type="text"
@@ -2433,108 +2408,103 @@ export default function TestSeriesWorkspace({
                         </div>
                       </div>
 
-                      {/* Compact Dense Marks Rows */}
-                      {rows.length === 0 ? (
-                        <div className="muted-sm">No tests match the current filter.</div>
-                      ) : (
-                        <div style={{ display: "grid", gap: 6, maxHeight: 360, overflowY: "auto", paddingRight: 2 }}>
-                          {rows.map((r, idx) => {
-                            const s = Number(r.score) || 0;
-                            const m = Number(r.maxScore) || 0;
-                            const pct = m > 0 ? Math.max(0, Math.min(100, Math.round((s / m) * 100))) : 0;
-                            const isGood = pct >= 60;
-                            const barColor = pct >= 75 ? "#16a34a" : pct >= 50 ? "#0f766e" : "#dc2626";
+                      <div style={{ display: "grid", gap: 6, maxHeight: 380, overflowY: "auto", paddingRight: 2 }}>
+                        {rows.map((r, idx) => {
+                          const s = Number(r.score) || 0;
+                          const m = Number(r.maxScore) || 0;
+                          const pct = m > 0 ? Math.max(0, Math.min(100, Math.round((s / m) * 100))) : 0;
+                          const isGood = pct >= 60;
+                          const barColor = pct >= 75 ? "#16a34a" : pct >= 50 ? "#0f766e" : "#dc2626";
 
-                            return (
-                              <div
-                                key={`${r.attemptId || r.testItemId}-${idx}`}
-                                style={{
-                                  backgroundColor: "#ffffff",
-                                  border: "1px solid #e2e8f0",
-                                  borderRadius: 8,
-                                  padding: "8px 12px",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: 10,
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <div style={{ minWidth: 200, flex: "1 1 220px" }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                                    <span style={{ fontWeight: 700, fontSize: 13.5, color: "#0f172a" }}>
-                                      {r.testTitle}
-                                    </span>
-                                    <span style={{ fontSize: 11, color: "#64748b" }}>
-                                      #{r.attemptNumber || 1}
-                                      {marksFilter === "best" && r._totalAttempts > 1 ? ` of ${r._totalAttempts}` : ""}
-                                    </span>
-                                  </div>
-                                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
-                                    {r.path ? `${r.path} · ` : ""}
-                                    <span style={{ color: "#15803d" }}>✓{r.correctCount ?? 0}</span>{" "}
-                                    <span style={{ color: "#b91c1c" }}>✕{r.incorrectCount ?? 0}</span>{" "}
-                                    <span>○{r.unansweredCount ?? 0}</span>
-                                  </div>
+                          return (
+                            <div
+                              key={`${r.attemptId || r.testItemId}-${idx}`}
+                              style={{
+                                backgroundColor: "#ffffff",
+                                border: "1px solid #e2e8f0",
+                                borderRadius: 8,
+                                padding: "8px 12px",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 10,
+                                flexWrap: "wrap",
+                              }}
+                            >
+                              <div style={{ minWidth: 200, flex: "1 1 220px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                  <span style={{ fontWeight: 700, fontSize: 13.5, color: "#0f172a" }}>
+                                    {r.testTitle}
+                                  </span>
+                                  <span style={{ fontSize: 11, color: "#64748b" }}>
+                                    #{r.attemptNumber || 1}
+                                    {marksFilter === "best" && r._totalAttempts > 1 ? ` of ${r._totalAttempts}` : ""}
+                                  </span>
                                 </div>
-
-                                <div style={{ width: 96 }}>
-                                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 700 }}>
-                                    <span style={{ color: isGood ? "#14532d" : "#991b1b" }}>
-                                      {s}/{m}
-                                    </span>
-                                    <span style={{ color: barColor }}>{pct}%</span>
-                                  </div>
-                                  <div
-                                    style={{
-                                      height: 5,
-                                      borderRadius: 999,
-                                      backgroundColor: "#e2e8f0",
-                                      overflow: "hidden",
-                                      marginTop: 3,
-                                    }}
-                                  >
-                                    <div
-                                      style={{
-                                        width: `${pct}%`,
-                                        height: "100%",
-                                        backgroundColor: barColor,
-                                      }}
-                                    />
-                                  </div>
+                                <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                                  {r.path ? `${r.path} · ` : ""}
+                                  <span style={{ color: "#15803d" }}>✓{r.correctCount ?? 0}</span>{" "}
+                                  <span style={{ color: "#b91c1c" }}>✕{r.incorrectCount ?? 0}</span>{" "}
+                                  <span>○{r.unansweredCount ?? 0}</span>
                                 </div>
+                              </div>
 
-                                <button
-                                  type="button"
-                                  disabled={loading}
-                                  className="btn-secondary btn-sm"
-                                  style={{ padding: "4px 9px", fontSize: 12 }}
-                                  onClick={() => {
-                                    setAttemptHistory(
-                                      studentSeriesAttempts.filter((x) => x.testItemId === r.testItemId)
-                                    );
-                                    setLatestResult(r);
+                              <div style={{ width: 96 }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 700 }}>
+                                  <span style={{ color: isGood ? "#14532d" : "#991b1b" }}>
+                                    {s}/{m}
+                                  </span>
+                                  <span style={{ color: barColor }}>{pct}%</span>
+                                </div>
+                                <div
+                                  style={{
+                                    height: 5,
+                                    borderRadius: 999,
+                                    backgroundColor: "#e2e8f0",
+                                    overflow: "hidden",
+                                    marginTop: 3,
                                   }}
                                 >
-                                  Solutions
-                                </button>
+                                  <div
+                                    style={{
+                                      width: `${pct}%`,
+                                      height: "100%",
+                                      backgroundColor: barColor,
+                                    }}
+                                  />
+                                </div>
                               </div>
-                            );
-                          })}
-                        </div>
-                      )}
+
+                              <button
+                                type="button"
+                                disabled={loading}
+                                className="btn-secondary btn-sm"
+                                style={{ padding: "4px 9px", fontSize: 12 }}
+                                onClick={() => {
+                                  setAttemptHistory(
+                                    studentSeriesAttempts.filter((x) => x.testItemId === r.testItemId)
+                                  );
+                                  setLatestResult(r);
+                                }}
+                              >
+                                Solutions
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   );
                 })()}
               </div>
-            </details>
+            </div>
           )}
 
-          {isStudent && !detail.isUnlocked ? (
+          {isStudent && studentTab === "hierarchy" && !detail.isUnlocked ? (
             <div className="lock-banner">
               <strong>Locked:</strong> Unlock this test series above to browse folders, subfolders, and start timed tests.
             </div>
-          ) : (
+          ) : (!isStudent || studentTab === "hierarchy") ? (
             <div className="stack">
               <div className="section-head" style={{ marginBottom: 0 }}>
                 <span className="muted-sm" style={{ fontWeight: 600 }}>
@@ -2605,83 +2575,110 @@ export default function TestSeriesWorkspace({
                                       <div className="muted-sm">No tests scheduled in this subfolder yet.</div>
                                     ) : (
                                       <div className="stack">
-                                        {tests.map((t, tIdx) => (
-                                          <div key={t.id} className="resource-row">
-                                            <div>
-                                              <div className="resource-title">
-                                                📝 {tIdx + 1}. {t.title}
-                                              </div>
-                                              {t.description && (
-                                                <div className="muted-sm" style={{ marginTop: 2 }}>
-                                                  {t.description}
+                                        {tests.map((t, tIdx) => {
+                                          const isPopupOpenHere = isStudent && pendingTestMeta?.id === t.id;
+                                          return (
+                                            <div key={t.id} style={{ position: "relative" }}>
+                                              <div className="resource-row">
+                                                <div>
+                                                  <div className="resource-title">
+                                                    📝 {tIdx + 1}. {t.title}
+                                                  </div>
+                                                  {t.description && (
+                                                    <div className="muted-sm" style={{ marginTop: 2 }}>
+                                                      {t.description}
+                                                    </div>
+                                                  )}
+                                                  <div className="resource-sub">
+                                                    {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
+                                                  </div>
                                                 </div>
-                                              )}
-                                              <div className="resource-sub">
-                                                {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
-                                              </div>
-                                              {isStudent && (
-                                                <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                                                  {t.bestScore != null ? (
-                                                    <span
-                                                      style={{
-                                                        backgroundColor: "#dcfce7",
-                                                        color: "#166534",
-                                                        border: "1px solid #86efac",
-                                                        fontWeight: 700,
-                                                        fontSize: 12,
-                                                        padding: "2px 8px",
-                                                        borderRadius: 999,
-                                                      }}
+                                                <div className="actions">
+                                                  {isStaff && (
+                                                    <button
+                                                      type="button"
+                                                      className="btn-secondary btn-sm"
+                                                      onClick={() =>
+                                                        jumpToTest({
+                                                          ...t,
+                                                          folderId: folder.id,
+                                                          subfolderId: sub.id,
+                                                        })
+                                                      }
                                                     >
-                                                      Result: Best {t.bestScore} ({t.attemptCount || 1} attempt{(t.attemptCount || 1) > 1 ? "s" : ""})
-                                                    </span>
-                                                  ) : (
-                                                    <span className="muted-sm">Result: Not attempted yet</span>
+                                                      Manage Qs
+                                                    </button>
+                                                  )}
+                                                  {isStudent && (t.attemptCount > 0 || t.bestScore != null) && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={loading}
+                                                      className="btn-secondary btn-sm"
+                                                      onClick={() => handleViewTestResult(t)}
+                                                    >
+                                                      View Result
+                                                    </button>
+                                                  )}
+                                                  {isStudent && (
+                                                    <button
+                                                      type="button"
+                                                      disabled={loading}
+                                                      className="btn-primary btn-sm"
+                                                      onClick={() =>
+                                                        openPreExamBriefing(t, `${folder.title} › ${sub.title} › ${t.title}`)
+                                                      }
+                                                    >
+                                                      Start Test
+                                                    </button>
                                                   )}
                                                 </div>
+                                              </div>
+
+                                              {isPopupOpenHere && (
+                                                <div
+                                                  role="dialog"
+                                                  aria-label={`Start ${t.title}`}
+                                                  style={{
+                                                    marginTop: 8,
+                                                    backgroundColor: "#ffffff",
+                                                    border: "1.5px solid #0f766e",
+                                                    borderRadius: 10,
+                                                    padding: 14,
+                                                    boxShadow: "0 8px 24px rgba(15, 23, 42, 0.12)",
+                                                  }}
+                                                >
+                                                  <div style={{ fontSize: 11, fontWeight: 700, color: "#0f766e" }}>
+                                                    READY TO BEGIN · NEW WINDOW &amp; FULL SCREEN
+                                                  </div>
+                                                  <div style={{ fontWeight: 700, fontSize: 15, marginTop: 2 }}>
+                                                    {t.title}
+                                                  </div>
+                                                  <div className="muted-sm" style={{ marginTop: 4 }}>
+                                                    {t.durationMinutes} mins · {t.questionCount} Questions · +{t.positiveMarks} / -{t.negativeMarks}
+                                                  </div>
+                                                  <div className="actions" style={{ marginTop: 10 }}>
+                                                    <button
+                                                      type="button"
+                                                      disabled={loading}
+                                                      className="btn-primary btn-sm"
+                                                      onClick={handleConfirmAndStartExam}
+                                                    >
+                                                      {loading ? "Starting..." : "Start"}
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      disabled={loading}
+                                                      className="btn-secondary btn-sm"
+                                                      onClick={() => setPendingTestMeta(null)}
+                                                    >
+                                                      Close
+                                                    </button>
+                                                  </div>
+                                                </div>
                                               )}
                                             </div>
-                                            <div className="actions">
-                                              {isStaff && (
-                                                <button
-                                                  type="button"
-                                                  className="btn-secondary btn-sm"
-                                                  onClick={() =>
-                                                    jumpToTest({
-                                                      ...t,
-                                                      folderId: folder.id,
-                                                      subfolderId: sub.id,
-                                                    })
-                                                  }
-                                                >
-                                                  Manage Qs
-                                                </button>
-                                              )}
-                                              {isStudent && (t.attemptCount > 0 || t.bestScore != null) && (
-                                                <button
-                                                  type="button"
-                                                  disabled={loading}
-                                                  className="btn-secondary btn-sm"
-                                                  onClick={() => handleViewTestResult(t)}
-                                                >
-                                                  View Result &amp; Solutions
-                                                </button>
-                                              )}
-                                              {isStudent && (
-                                                <button
-                                                  type="button"
-                                                  disabled={loading}
-                                                  className="btn-primary btn-sm"
-                                                  onClick={() =>
-                                                    openPreExamBriefing(t, `${folder.title} › ${sub.title} › ${t.title}`)
-                                                  }
-                                                >
-                                                  Start Test
-                                                </button>
-                                              )}
-                                            </div>
-                                          </div>
-                                        ))}
+                                          );
+                                        })}
                                       </div>
                                     )}
                                   </div>
@@ -2696,7 +2693,7 @@ export default function TestSeriesWorkspace({
                 })
               )}
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>
