@@ -340,7 +340,10 @@ public class TestSeriesController : ControllerBase
         return Ok(list);
     }
 
-    private string Role() => User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+    private string Role() =>
+        User.FindFirstValue("role")
+        ?? User.FindFirstValue(ClaimTypes.Role)
+        ?? string.Empty;
 
     private Guid GetCurrentUserId()
     {
@@ -351,7 +354,9 @@ public class TestSeriesController : ControllerBase
 
     private Guid? TryGetUserId()
     {
-        var raw = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        var raw = User.FindFirstValue("sub")
+            ?? User.FindFirstValue(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub)
+            ?? User.FindFirstValue(ClaimTypes.NameIdentifier);
         return Guid.TryParse(raw, out var guid) ? guid : null;
     }
 }
