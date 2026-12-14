@@ -48,7 +48,7 @@ public class TestSeriesController : ControllerBase
     public async Task<ActionResult<List<TestSeriesSummaryDto>>> GetAll(CancellationToken ct)
     {
         var userId = TryGetUserId();
-        var role = User.FindFirstValue(ClaimTypes.Role);
+        var role = Role();
         var items = await _service.GetAllForUserAsync(userId, role, ct);
         return Ok(items);
     }
@@ -58,7 +58,7 @@ public class TestSeriesController : ControllerBase
     public async Task<ActionResult<TestSeriesDetailDto>> GetById(Guid id, CancellationToken ct)
     {
         var userId = TryGetUserId();
-        var role = User.FindFirstValue(ClaimTypes.Role);
+        var role = Role();
         var detail = await _service.GetDetailAsync(id, userId, role, ct);
         if (detail == null) return NotFound();
         return Ok(detail);
