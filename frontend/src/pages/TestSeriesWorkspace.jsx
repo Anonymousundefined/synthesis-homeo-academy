@@ -48,14 +48,18 @@ export default function TestSeriesWorkspace({
   const [qCustomNeg, setQCustomNeg] = useState("");
   const [qExplanation, setQExplanation] = useState("");
 
-  // Student attempt runner & scorecard
+  // Pre-exam briefing, full-screen exam runner & scorecard
+  const [pendingTestMeta, setPendingTestMeta] = useState(null);
   const [activeAttempt, setActiveAttempt] = useState(null);
   const [answersMap, setAnswersMap] = useState({});
+  const [markedReviewMap, setMarkedReviewMap] = useState({});
+  const [currentQIndex, setCurrentQIndex] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [latestResult, setLatestResult] = useState(null);
   const [attemptHistory, setAttemptHistory] = useState([]);
 
   const isStaff = role === "Teacher" || role === "Admin";
+  const isStudent = role === "Student";
 
   function headers(extra = {}) {
     return {
@@ -71,6 +75,26 @@ export default function TestSeriesWorkspace({
       return JSON.parse(txt);
     } catch {
       return { message: txt };
+    }
+  }
+
+  async function enterBrowserFullscreen() {
+    try {
+      if (document.documentElement && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Viewport full-screen overlay still renders even if browser blocks fullscreen API
+    }
+  }
+
+  async function exitBrowserFullscreen() {
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -522,17 +546,34 @@ export default function TestSeriesWorkspace({
     }
   }
 
-  async function handleStartTest(testId) {
-    setLoading(true);
+  function openPreExamBriefing(testItem, pathLabel = "") {
     setLatestResult(null);
+    setPendingTestMeta({
+      ...testItem,
+      pathLabel: pathLabel || testItem.title,
+      seriesTitle: detail?.title || "Test Series",
+    });
+  }
+
+  async function handleConfirmAndStartExam() {
+    if (!pendingTestMeta?.id) return;
+    const testId = pendingTestMeta.id;
+    setLoading(true);
     try {
+      await enterBrowserFullscreen();
       const res = await fetch(`${apiBase}/api/test-series/tests/${testId}/attempts/start`, {
         method: "POST",
         headers: headers(),
       });
       const data = await parseBody(res);
-      if (!res.ok) throw new Error(data?.message || "Unable to start test.");
+      if (!res.ok) {
+        await exitBrowserFullscreen();
+        throw new Error(data?.message || "Unable to start test.");
+      }
+      setPendingTestMeta(null);
       setActiveAttempt(data);
+      setCurrentQIndex(0);
+      setMarkedReviewMap({});
       const initAnswers = {};
       for (const r of data.review || []) {
         initAnswers[r.questionId] = r.submittedAnswer || "";
@@ -564,13 +605,16 @@ export default function TestSeriesWorkspace({
       const data = await parseBody(res);
       if (!res.ok) throw new Error(data?.message || "Unable to submit attempt.");
       setActiveAttempt(null);
+      setCurrentQIndex(0);
+      setMarkedReviewMap({});
+      await exitBrowserFullscreen();
       setLatestResult(data);
       await loadAttemptsHistory(data.testItemId);
       await loadDetail(selectedSeriesId);
       onNotify?.(
         isAuto
           ? `Time expired — test auto-submitted! Score: ${data.score}/${data.maxScore}`
-          : `Test submitted! Score: ${data.score}/${data.maxScore}`
+          : `Exam submitted! Score: ${data.score}/${data.maxScore}`
       );
     } catch (err) {
       onError?.(err.message);
@@ -593,22 +637,40 @@ export default function TestSeriesWorkspace({
   }
 
   const formatTimer = (secs) => {
-    const m = Math.floor(secs / 60);
+    const hrs = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
     const s = secs % 60;
+    if (hrs > 0) {
+      return `${String(hrs).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
+
+  const isQuestionAnswered = (questionId) => {
+    const val = answersMap[questionId];
+    if (val == null) return false;
+    const str = typeof val === "string" ? val.trim() : JSON.stringify(val);
+    if (!str || str === "[]" || str === "\"\"") return false;
+    return true;
+  };
+
+  const examQuestions = activeAttempt?.review || [];
+  const activeQuestion = examQuestions[currentQIndex] || null;
+  const answeredCount = examQuestions.filter((q) => isQuestionAnswered(q.questionId)).length;
 
   return (
     <div className="stack">
       <div className="section-head">
         <div>
-          <h2 className="section-title" style={{ margin: 0 }}>Test Series &amp; Exam Planner</h2>
+          <h2 className="section-title" style={{ margin: 0 }}>
+            {isStudent ? "Test Series & Exam Hall" : "Test Series & Exam Planner"}
+          </h2>
           <p className="muted-sm">
             {role === "Admin"
               ? "Configure test series packages, pricing, teacher assignments, and exam structure."
               : role === "Teacher"
               ? "Plan folders, subfolders, timed tests, marking schemes, and question banks."
-              : "Unlock test series and take timed tests with instant scorecards and solutions."}
+              : "Browse Series → Folder → Subfolder → Test, review instructions, and take full-screen timed exams."}
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={loadSeries} disabled={loading}>
@@ -679,6 +741,7 @@ export default function TestSeriesWorkspace({
         </details>
       )}
 
+      {/* Step 1 in Hierarchy: Test Series Selection */}
       <div className="course-grid">
         {seriesList.map((s) => (
           <div
@@ -695,14 +758,14 @@ export default function TestSeriesWorkspace({
               <span>{s.folderCount} Folders</span>
               <span>·</span>
               <span>{s.testCount} Tests</span>
-              {role === "Student" && (
+              {isStudent && (
                 <>
                   <span>·</span>
                   <span>{s.isUnlocked ? "Unlocked" : "Locked"}</span>
                 </>
               )}
             </div>
-            {role === "Student" && !s.isUnlocked && (
+            {isStudent && !s.isUnlocked && (
               <button
                 type="button"
                 disabled={loading}
@@ -728,11 +791,12 @@ export default function TestSeriesWorkspace({
                 TEST SERIES · {Number(detail.price) > 0 ? `₹${detail.price}` : "FREE"} · {allTestsWithPath.length} TESTS
               </div>
               <h3 className="banner-title">{detail.title}</h3>
+              {detail.description && <p className="muted-sm" style={{ margin: "4px 0 0" }}>{detail.description}</p>}
               <div className="teachers-line">
                 Faculty: {detail.assignedTeachers?.length ? detail.assignedTeachers.map((t) => t.fullName).join(", ") : "None assigned"}
               </div>
             </div>
-            {role === "Student" && !detail.isUnlocked && (
+            {isStudent && !detail.isUnlocked && (
               <button type="button" disabled={loading} className="btn-primary" onClick={() => handleUnlockSeries(detail)}>
                 {Number(detail.price) > 0 ? `Unlock (₹${detail.price})` : "Unlock Free"}
               </button>
@@ -775,7 +839,6 @@ export default function TestSeriesWorkspace({
 
           {isStaff && (
             <div className="stack" style={{ marginBottom: 16 }}>
-              {/* Quick Test Locator / Search Bar */}
               <div className="mini-card">
                 <div className="section-head" style={{ marginBottom: 8 }}>
                   <strong>Quick Test Finder ({filteredTests.length}/{allTestsWithPath.length})</strong>
@@ -817,7 +880,6 @@ export default function TestSeriesWorkspace({
                 )}
               </div>
 
-              {/* 1. Folder & Subfolder Structure Builder */}
               <details className="collapsible-panel" open>
                 <summary className="collapsible-summary">
                   <span>1. Plan Folders &amp; Subfolders (2-Level Hierarchy)</span>
@@ -861,7 +923,6 @@ export default function TestSeriesWorkspace({
                 </div>
               </details>
 
-              {/* 2. Test Planner & Marking Scheme */}
               {(() => {
                 const activeFolder =
                   (detail.folders || []).find((f) => f.id === selectedFolderId) || detail.folders?.[0];
@@ -961,7 +1022,6 @@ export default function TestSeriesWorkspace({
                 );
               })()}
 
-              {/* 3. Question Bank & Composer */}
               {allTestsWithPath.length > 0 && activePlannerTest && (
                 <details className="collapsible-panel" open>
                   <summary className="collapsible-summary">
@@ -1138,197 +1198,513 @@ export default function TestSeriesWorkspace({
             </div>
           )}
 
-          {role === "Student" && !detail.isUnlocked ? (
-            <div className="lock-banner">
-              <strong>Locked:</strong> Unlock this test series to browse folders, subfolders, and start timed tests.
-            </div>
-          ) : (
-            <div className="stack">
-              {(detail.folders || []).map((folder) => {
-                const folderOpen = expandedFolders[folder.id] ?? true;
-                return (
-                  <details
-                    key={folder.id}
-                    className="collapsible-panel"
-                    open={folderOpen}
-                    onToggle={(e) => setExpandedFolders((prev) => ({ ...prev, [folder.id]: Boolean(e.currentTarget?.open) }))}
-                  >
-                    <summary className="collapsible-summary">
-                      <span>📁 {folder.title}</span>
-                      <span className="batch-pill">{(folder.subfolders || []).length} Subfolders</span>
-                    </summary>
-                    <div className="collapsible-content">
-                      <div className="stack">
-                        {(folder.subfolders || []).map((sub) => {
-                          const subOpen = expandedSubfolders[sub.id] ?? true;
-                          const matchingTests = (sub.tests || []).filter((t) => {
-                            const q = testSearch.trim().toLowerCase();
-                            if (!q) return true;
-                            return (
-                              t.title.toLowerCase().includes(q) ||
-                              sub.title.toLowerCase().includes(q) ||
-                              folder.title.toLowerCase().includes(q)
-                            );
-                          });
-                          return (
-                            <details
-                              key={sub.id}
-                              className="collapsible-panel"
-                              open={subOpen}
-                              onToggle={(e) =>
-                                setExpandedSubfolders((prev) => ({ ...prev, [sub.id]: Boolean(e.currentTarget?.open) }))
-                              }
-                            >
-                              <summary className="collapsible-summary">
-                                <span>📂 {sub.title}</span>
-                                <span className="batch-pill">{matchingTests.length} Tests</span>
-                              </summary>
-                              <div className="collapsible-content">
-                                {matchingTests.length === 0 ? (
-                                  <div className="muted-sm">No tests in this subfolder yet.</div>
-                                ) : (
-                                  <div className="stack">
-                                    {matchingTests.map((t) => (
-                                      <div key={t.id} className="resource-row">
-                                        <div>
-                                          <div className="resource-title">{t.title}</div>
-                                          <div className="resource-sub">
-                                            {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
-                                            {t.bestScore != null ? ` · Best: ${t.bestScore}` : ""}
-                                          </div>
-                                        </div>
-                                        <div className="actions">
-                                          {isStaff && (
-                                            <button
-                                              type="button"
-                                              className="btn-secondary btn-sm"
-                                              onClick={() =>
-                                                jumpToTest({
-                                                  ...t,
-                                                  folderId: folder.id,
-                                                  subfolderId: sub.id,
-                                                })
-                                              }
-                                            >
-                                              Manage Qs
-                                            </button>
-                                          )}
-                                          {role === "Student" && (
-                                            <button
-                                              type="button"
-                                              disabled={loading}
-                                              className="btn-primary btn-sm"
-                                              onClick={() => handleStartTest(t.id)}
-                                            >
-                                              {t.attemptCount > 0 ? "Retake Test" : "Start Test"}
-                                            </button>
-                                          )}
-                                        </div>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </details>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </details>
-                );
-              })}
+          {/* Student Pre-Exam Instructions Briefing ("Start Test" -> "Start") */}
+          {isStudent && pendingTestMeta && (
+            <div className="mini-card" style={{ marginBottom: 16, border: "1px solid #0f766e" }}>
+              <div className="banner-kicker">EXAM INSTRUCTIONS · FULL-SCREEN MODE</div>
+              <h3 style={{ margin: "4px 0" }}>{pendingTestMeta.title}</h3>
+              <div className="muted-sm">{detail.title} › {pendingTestMeta.pathLabel}</div>
+              {pendingTestMeta.description && (
+                <p className="muted-sm" style={{ marginTop: 8 }}>{pendingTestMeta.description}</p>
+              )}
+              <div className="course-stats" style={{ marginTop: 10 }}>
+                <span><strong>Duration:</strong> {pendingTestMeta.durationMinutes} mins</span>
+                <span>·</span>
+                <span><strong>Questions:</strong> {pendingTestMeta.questionCount}</span>
+                <span>·</span>
+                <span><strong>Marking:</strong> +{pendingTestMeta.positiveMarks} / -{pendingTestMeta.negativeMarks}</span>
+              </div>
+              <ul className="muted-sm" style={{ marginTop: 10, paddingLeft: 18, lineHeight: 1.6 }}>
+                <li>Clicking <strong>Start</strong> launches the exam in full screen and starts the countdown timer.</li>
+                <li>You can switch between questions freely, mark questions for review, and clear responses before submitting.</li>
+                <li>When time reaches 00:00, the exam automatically submits your recorded responses.</li>
+              </ul>
+              <div className="actions" style={{ marginTop: 12 }}>
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="btn-primary"
+                  onClick={handleConfirmAndStartExam}
+                >
+                  {loading ? "Launching Exam..." : "Start"}
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="btn-secondary"
+                  onClick={() => setPendingTestMeta(null)}
+                >
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
 
-          {activeAttempt && !activeAttempt.submittedAtUtc && (
-            <div className="mini-card" style={{ marginTop: 16 }}>
-              <div className="section-head">
-                <div>
-                  <strong>{activeAttempt.testTitle}</strong>
-                  <div className="muted-sm">Attempt #{activeAttempt.attemptNumber}</div>
+          {/* Hierarchy View: Series -> Folder -> Subfolder -> Test */}
+          {isStudent && !detail.isUnlocked ? (
+            <div className="lock-banner">
+              <strong>Locked:</strong> Unlock this test series above to browse folders, subfolders, and start timed tests.
+            </div>
+          ) : (
+            <div className="stack">
+              <div className="section-head" style={{ marginBottom: 0 }}>
+                <span className="muted-sm" style={{ fontWeight: 600 }}>
+                  Syllabus &amp; Test Hierarchy ({detail.title})
+                </span>
+                <div className="actions">
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => setAllNodesExpanded(true)}>
+                    Expand All
+                  </button>
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => setAllNodesExpanded(false)}>
+                    Collapse All
+                  </button>
                 </div>
-                <span className="price-tag">⏱ {formatTimer(secondsLeft)}</span>
               </div>
 
-              <div className="stack" style={{ marginTop: 12 }}>
-                {(activeAttempt.review || []).map((q, idx) => {
-                  let parsedOpts = [];
-                  if (q.optionsJson) {
-                    try {
-                      parsedOpts = JSON.parse(q.optionsJson) || [];
-                    } catch {
-                      parsedOpts = [];
-                    }
-                  }
-                  const val = answersMap[q.questionId] ?? "";
+              {(detail.folders || []).length === 0 ? (
+                <div className="mini-card">
+                  <div className="muted-sm">No folders have been added to this test series yet.</div>
+                </div>
+              ) : (
+                (detail.folders || []).map((folder, fIdx) => {
+                  const folderOpen = expandedFolders[folder.id] ?? true;
+                  const totalFolderTests = (folder.subfolders || []).reduce(
+                    (acc, sf) => acc + (sf.tests?.length || 0),
+                    0
+                  );
                   return (
-                    <div key={q.questionId} className="mini-card">
-                      <div><strong>Q{idx + 1}.</strong> {q.prompt} <span className="muted-sm">({q.questionType})</span></div>
-                      {q.questionType === "SingleChoice" && parsedOpts.map((opt, oIdx) => (
-                        <label key={oIdx} style={{ display: "block", marginTop: 6 }}>
-                          <input
-                            type="radio"
-                            name={`q-${q.questionId}`}
-                            checked={String(val) === String(oIdx)}
-                            onChange={() => setAnswersMap((prev) => ({ ...prev, [q.questionId]: String(oIdx) }))}
-                          />{" "}
-                          {opt}
-                        </label>
-                      ))}
-                      {q.questionType === "MultipleChoice" && (() => {
+                    <details
+                      key={folder.id}
+                      className="collapsible-panel"
+                      open={folderOpen}
+                      onToggle={(e) =>
+                        setExpandedFolders((prev) => ({ ...prev, [folder.id]: Boolean(e.currentTarget?.open) }))
+                      }
+                    >
+                      <summary className="collapsible-summary">
+                        <span>📁 {fIdx + 1}. {folder.title}</span>
+                        <span className="batch-pill">
+                          {(folder.subfolders || []).length} Subfolders · {totalFolderTests} Tests
+                        </span>
+                      </summary>
+                      <div className="collapsible-content">
+                        {(folder.subfolders || []).length === 0 ? (
+                          <div className="muted-sm">No subfolders in this folder yet.</div>
+                        ) : (
+                          <div className="stack">
+                            {(folder.subfolders || []).map((sub, sIdx) => {
+                              const subOpen = expandedSubfolders[sub.id] ?? true;
+                              const tests = sub.tests || [];
+                              return (
+                                <details
+                                  key={sub.id}
+                                  className="collapsible-panel"
+                                  open={subOpen}
+                                  onToggle={(e) =>
+                                    setExpandedSubfolders((prev) => ({
+                                      ...prev,
+                                      [sub.id]: Boolean(e.currentTarget?.open),
+                                    }))
+                                  }
+                                >
+                                  <summary className="collapsible-summary">
+                                    <span>📂 {fIdx + 1}.{sIdx + 1} {sub.title}</span>
+                                    <span className="batch-pill">{tests.length} Tests</span>
+                                  </summary>
+                                  <div className="collapsible-content">
+                                    {tests.length === 0 ? (
+                                      <div className="muted-sm">No tests scheduled in this subfolder yet.</div>
+                                    ) : (
+                                      <div className="stack">
+                                        {tests.map((t, tIdx) => (
+                                          <div key={t.id} className="resource-row">
+                                            <div>
+                                              <div className="resource-title">
+                                                📝 {tIdx + 1}. {t.title}
+                                              </div>
+                                              {t.description && (
+                                                <div className="muted-sm" style={{ marginTop: 2 }}>
+                                                  {t.description}
+                                                </div>
+                                              )}
+                                              <div className="resource-sub">
+                                                {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
+                                                {t.attemptCount > 0 ? ` · Attempts: ${t.attemptCount}` : ""}
+                                                {t.bestScore != null ? ` · Best: ${t.bestScore}` : ""}
+                                              </div>
+                                            </div>
+                                            <div className="actions">
+                                              {isStaff && (
+                                                <button
+                                                  type="button"
+                                                  className="btn-secondary btn-sm"
+                                                  onClick={() =>
+                                                    jumpToTest({
+                                                      ...t,
+                                                      folderId: folder.id,
+                                                      subfolderId: sub.id,
+                                                    })
+                                                  }
+                                                >
+                                                  Manage Qs
+                                                </button>
+                                              )}
+                                              {isStudent && (
+                                                <button
+                                                  type="button"
+                                                  disabled={loading}
+                                                  className="btn-primary btn-sm"
+                                                  onClick={() =>
+                                                    openPreExamBriefing(t, `${folder.title} › ${sub.title} › ${t.title}`)
+                                                  }
+                                                >
+                                                  Start Test
+                                                </button>
+                                              )}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                </details>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* Full-Screen Exam Runner */}
+          {activeAttempt && !activeAttempt.submittedAtUtc && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={activeAttempt.testTitle}
+              style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 9999,
+                backgroundColor: "#f8fafc",
+                color: "#0f172a",
+                display: "flex",
+                flexDirection: "column",
+                overflowY: "auto",
+              }}
+            >
+              <header
+                style={{
+                  position: "sticky",
+                  top: 0,
+                  zIndex: 10,
+                  backgroundColor: "#ffffff",
+                  borderBottom: "1px solid #cbd5e1",
+                  padding: "12px 20px",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#0f766e", letterSpacing: "0.04em" }}>
+                    FULL-SCREEN EXAM · ATTEMPT #{activeAttempt.attemptNumber}
+                  </div>
+                  <div style={{ fontSize: 17, fontWeight: 700 }}>{activeAttempt.testTitle}</div>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 13, color: "#475569" }}>
+                    Answered: <strong>{answeredCount}/{examQuestions.length}</strong>
+                  </span>
+                  <span
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: 6,
+                      fontWeight: 700,
+                      fontSize: 15,
+                      backgroundColor: secondsLeft <= 60 ? "#fee2e2" : "#ecfdf5",
+                      color: secondsLeft <= 60 ? "#b91c1c" : "#0f766e",
+                      border: `1px solid ${secondsLeft <= 60 ? "#fca5a5" : "#99f6e4"}`,
+                    }}
+                  >
+                    ⏱ {formatTimer(secondsLeft)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    className="btn-primary"
+                    onClick={() => handleSubmitAttempt(false)}
+                  >
+                    {loading ? "Submitting..." : "Submit Exam"}
+                  </button>
+                </div>
+              </header>
+
+              <div
+                style={{
+                  maxWidth: 1120,
+                  width: "100%",
+                  margin: "20px auto",
+                  padding: "0 20px 32px",
+                  display: "grid",
+                  gridTemplateColumns: "minmax(0, 1fr) 260px",
+                  gap: 20,
+                  alignItems: "start",
+                }}
+              >
+                {activeQuestion ? (
+                  <div className="mini-card" style={{ backgroundColor: "#ffffff", padding: 20 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 12,
+                        gap: 8,
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span style={{ fontWeight: 700, fontSize: 15 }}>
+                        Question {currentQIndex + 1} of {examQuestions.length}
+                      </span>
+                      <span className="batch-pill">{activeQuestion.questionType}</span>
+                    </div>
+
+                    <div style={{ fontSize: 16, lineHeight: 1.55, marginBottom: 16 }}>
+                      {activeQuestion.prompt}
+                    </div>
+
+                    {(() => {
+                      let parsedOpts = [];
+                      if (activeQuestion.optionsJson) {
+                        try {
+                          parsedOpts = JSON.parse(activeQuestion.optionsJson) || [];
+                        } catch {
+                          parsedOpts = [];
+                        }
+                      }
+                      const val = answersMap[activeQuestion.questionId] ?? "";
+
+                      if (activeQuestion.questionType === "SingleChoice") {
+                        return (
+                          <div className="stack">
+                            {parsedOpts.map((opt, oIdx) => {
+                              const checked = String(val) === String(oIdx);
+                              return (
+                                <label
+                                  key={oIdx}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 10,
+                                    padding: "10px 12px",
+                                    borderRadius: 8,
+                                    border: `1px solid ${checked ? "#0f766e" : "#e2e8f0"}`,
+                                    backgroundColor: checked ? "#f0fdfa" : "#ffffff",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <input
+                                    type="radio"
+                                    name={`exam-q-${activeQuestion.questionId}`}
+                                    checked={checked}
+                                    onChange={() =>
+                                      setAnswersMap((prev) => ({
+                                        ...prev,
+                                        [activeQuestion.questionId]: String(oIdx),
+                                      }))
+                                    }
+                                  />
+                                  <span>{opt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      if (activeQuestion.questionType === "MultipleChoice") {
                         let sel = [];
                         try {
                           sel = val ? JSON.parse(val) : [];
                         } catch {
                           sel = [];
                         }
-                        return parsedOpts.map((opt, oIdx) => {
-                          const sIdx = String(oIdx);
-                          const isChecked = Array.isArray(sel) && sel.includes(sIdx);
-                          return (
-                            <label key={oIdx} style={{ display: "block", marginTop: 6 }}>
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={(e) => {
-                                  const next = e.target.checked
-                                    ? [...(Array.isArray(sel) ? sel : []), sIdx]
-                                    : (Array.isArray(sel) ? sel : []).filter((x) => x !== sIdx);
-                                  setAnswersMap((prev) => ({ ...prev, [q.questionId]: JSON.stringify(next) }));
-                                }}
-                              />{" "}
-                              {opt}
-                            </label>
-                          );
-                        });
-                      })()}
-                      {(q.questionType === "Numerical" || q.questionType === "Subjective") && (
-                        <input
-                          type={q.questionType === "Numerical" ? "number" : "text"}
-                          step="any"
-                          style={{ marginTop: 8 }}
-                          value={val}
-                          onChange={(e) => setAnswersMap((prev) => ({ ...prev, [q.questionId]: e.target.value }))}
-                          placeholder="Enter your answer"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                        return (
+                          <div className="stack">
+                            {parsedOpts.map((opt, oIdx) => {
+                              const sIdx = String(oIdx);
+                              const isChecked = Array.isArray(sel) && sel.includes(sIdx);
+                              return (
+                                <label
+                                  key={oIdx}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 10,
+                                    padding: "10px 12px",
+                                    borderRadius: 8,
+                                    border: `1px solid ${isChecked ? "#0f766e" : "#e2e8f0"}`,
+                                    backgroundColor: isChecked ? "#f0fdfa" : "#ffffff",
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      const next = e.target.checked
+                                        ? [...(Array.isArray(sel) ? sel : []), sIdx]
+                                        : (Array.isArray(sel) ? sel : []).filter((x) => x !== sIdx);
+                                      setAnswersMap((prev) => ({
+                                        ...prev,
+                                        [activeQuestion.questionId]: JSON.stringify(next),
+                                      }));
+                                    }}
+                                  />
+                                  <span>{opt}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
 
-              <button
-                type="button"
-                disabled={loading}
-                className="btn-primary btn-full"
-                style={{ marginTop: 14 }}
-                onClick={() => handleSubmitAttempt(false)}
-              >
-                {loading ? "Submitting..." : "Submit Test"}
-              </button>
+                      return (
+                        <input
+                          type={activeQuestion.questionType === "Numerical" ? "number" : "text"}
+                          step="any"
+                          value={val}
+                          onChange={(e) =>
+                            setAnswersMap((prev) => ({
+                              ...prev,
+                              [activeQuestion.questionId]: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            activeQuestion.questionType === "Numerical"
+                              ? "Enter numerical value"
+                              : "Write your response"
+                          }
+                        />
+                      );
+                    })()}
+
+                    <div
+                      style={{
+                        marginTop: 20,
+                        paddingTop: 14,
+                        borderTop: "1px solid #e2e8f0",
+                        display: "flex",
+                        flexWrap: "wrap",
+                        justifyContent: "space-between",
+                        gap: 10,
+                      }}
+                    >
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={currentQIndex === 0}
+                          onClick={() => setCurrentQIndex((i) => Math.max(0, i - 1))}
+                        >
+                          ← Previous
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={currentQIndex >= examQuestions.length - 1}
+                          onClick={() => setCurrentQIndex((i) => Math.min(examQuestions.length - 1, i + 1))}
+                        >
+                          Next →
+                        </button>
+                      </div>
+
+                      <div className="actions">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() =>
+                            setMarkedReviewMap((prev) => ({
+                              ...prev,
+                              [activeQuestion.questionId]: !prev[activeQuestion.questionId],
+                            }))
+                          }
+                        >
+                          {markedReviewMap[activeQuestion.questionId] ? "Unmark Review" : "Mark for Review"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          onClick={() =>
+                            setAnswersMap((prev) => ({
+                              ...prev,
+                              [activeQuestion.questionId]: "",
+                            }))
+                          }
+                        >
+                          Clear Response
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mini-card" style={{ backgroundColor: "#ffffff" }}>
+                    No questions found in this test. You can still submit your attempt.
+                  </div>
+                )}
+
+                <aside className="mini-card" style={{ backgroundColor: "#ffffff", padding: 14 }}>
+                  <strong style={{ display: "block", marginBottom: 10 }}>Question Palette</strong>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8 }}>
+                    {examQuestions.map((q, idx) => {
+                      const isCurrent = idx === currentQIndex;
+                      const answered = isQuestionAnswered(q.questionId);
+                      const marked = Boolean(markedReviewMap[q.questionId]);
+                      const bg = marked
+                        ? "#fef3c7"
+                        : answered
+                        ? "#ccfbf1"
+                        : "#f1f5f9";
+                      const border = isCurrent ? "#0f172a" : "#cbd5e1";
+                      return (
+                        <button
+                          key={q.questionId}
+                          type="button"
+                          onClick={() => setCurrentQIndex(idx)}
+                          style={{
+                            padding: "8px 0",
+                            borderRadius: 6,
+                            border: `2px solid ${border}`,
+                            backgroundColor: bg,
+                            fontWeight: 700,
+                            fontSize: 13,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="muted-sm" style={{ marginTop: 12, lineHeight: 1.5 }}>
+                    <div>Teal = Answered</div>
+                    <div>Amber = Marked for Review</div>
+                    <div>Gray = Unanswered</div>
+                  </div>
+                </aside>
+              </div>
             </div>
           )}
 
+          {/* Scorecard & Answer Key with Explanations */}
           {latestResult && (
             <div className="mini-card" style={{ marginTop: 16 }}>
               <strong>Scorecard · {latestResult.testTitle} (Attempt #{latestResult.attemptNumber})</strong>
