@@ -1103,6 +1103,33 @@ export default function TestSeriesWorkspace({
     }
   }
 
+  async function handleDeleteSeries(series) {
+    if (!series?.id) return;
+    const confirmed = window.confirm(
+      `Delete test series "${series.title}"? This will permanently remove all its folders, subfolders, tests, questions, and student attempts.`
+    );
+    if (!confirmed) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`${apiBase}/api/test-series/${series.id}`, {
+        method: "DELETE",
+        headers: headers(),
+      });
+      const data = await parseBody(res);
+      if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
+      if (selectedSeriesId === series.id) {
+        setSelectedSeriesId("");
+        setDetail(null);
+      }
+      await loadSeries();
+      onNotify?.(`Deleted test series "${series.title}".`);
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleSaveTeachers(seriesId, teacherIds) {
     setLoading(true);
     try {
@@ -1630,6 +1657,20 @@ export default function TestSeriesWorkspace({
                 </>
               )}
             </div>
+            {role === "Admin" && (
+              <button
+                type="button"
+                disabled={loading}
+                className="btn-danger btn-sm"
+                style={{ marginTop: 8 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDeleteSeries(s);
+                }}
+              >
+                Delete Series
+              </button>
+            )}
             {isStudent && !s.isUnlocked && (
               <button
                 type="button"
@@ -1661,6 +1702,16 @@ export default function TestSeriesWorkspace({
                 Faculty: {detail.assignedTeachers?.length ? detail.assignedTeachers.map((t) => t.fullName).join(", ") : "None assigned"}
               </div>
             </div>
+            {role === "Admin" && (
+              <button
+                type="button"
+                disabled={loading}
+                className="btn-danger"
+                onClick={() => handleDeleteSeries(detail)}
+              >
+                Delete Test Series
+              </button>
+            )}
             {isStudent && !detail.isUnlocked && (
               <button type="button" disabled={loading} className="btn-primary" onClick={() => handleUnlockSeries(detail)}>
                 {Number(detail.price) > 0 ? `Unlock (₹${detail.price})` : "Unlock Free"}
