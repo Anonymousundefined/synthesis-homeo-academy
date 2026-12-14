@@ -18,6 +18,342 @@ function isAnswerProvided(val) {
   return true;
 }
 
+function formatOptionValue(rawVal, optionsJson) {
+  if (rawVal == null || String(rawVal).trim() === "") return "Not Answered";
+  let opts = [];
+  if (optionsJson) {
+    try {
+      opts = JSON.parse(optionsJson) || [];
+    } catch {
+      opts = [];
+    }
+  }
+  const str = String(rawVal).trim();
+  if (str.startsWith("[")) {
+    try {
+      const arr = JSON.parse(str);
+      if (Array.isArray(arr)) {
+        if (arr.length === 0) return "Not Answered";
+        return arr
+          .map((idx) => {
+            const num = Number(idx);
+            return Number.isInteger(num) && opts[num] != null
+              ? `Option ${num + 1}: ${opts[num]}`
+              : String(idx);
+          })
+          .join(", ");
+      }
+    } catch {
+      // fallback
+    }
+  }
+  const num = Number(str);
+  if (/^\d+$/.test(str) && Number.isInteger(num) && opts[num] != null) {
+    return `Option ${num + 1}: ${opts[num]}`;
+  }
+  return str;
+}
+
+function getQuestionOutcome(item) {
+  if (!isAnswerProvided(item?.submittedAnswer)) return "unanswered";
+  if (item?.isCorrect === true || Number(item?.marksAwarded) > 0) return "correct";
+  return "incorrect";
+}
+
+function ResultAndSolutionsPanel({ result, attemptHistory = [], onClose }) {
+  const [filterMode, setFilterMode] = useState("all");
+
+  if (!result) return null;
+
+  const reviewItems = Array.isArray(result.review) ? result.review : [];
+  const totalQ = reviewItems.length;
+  const correctCount =
+    result.correctCount ?? reviewItems.filter((r) => getQuestionOutcome(r) === "correct").length;
+  const incorrectCount =
+    result.incorrectCount ?? reviewItems.filter((r) => getQuestionOutcome(r) === "incorrect").length;
+  const unansweredCount =
+    result.unansweredCount ?? reviewItems.filter((r) => getQuestionOutcome(r) === "unanswered").length;
+
+  const numericScore = Number(result.score) || 0;
+  const numericMax = Number(result.maxScore) || 0;
+  const accuracyPct =
+    correctCount + incorrectCount > 0
+      ? Math.round((correctCount / (correctCount + incorrectCount)) * 100)
+      : 0;
+  const scorePct = numericMax > 0 ? Math.round((numericScore / numericMax) * 100) : 0;
+
+  const visibleItems = reviewItems.filter((item) => {
+    const outcome = getQuestionOutcome(item);
+    if (filterMode === "wrong") return outcome === "incorrect" || outcome === "unanswered";
+    if (filterMode === "correct") return outcome === "correct";
+    return true;
+  });
+
+  return (
+    <div
+      style={{
+        marginTop: 16,
+        marginBottom: 16,
+        backgroundColor: "#f0fdf4",
+        border: "2px solid #16a34a",
+        borderRadius: 12,
+        padding: 20,
+        color: "#0f172a",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+          gap: 12,
+          flexWrap: "wrap",
+          paddingBottom: 14,
+          borderBottom: "1px solid #86efac",
+        }}
+      >
+        <div>
+          <div
+            style={{
+              display: "inline-block",
+              backgroundColor: "#16a34a",
+              color: "#ffffff",
+              fontSize: 11,
+              fontWeight: 700,
+              padding: "3px 10px",
+              borderRadius: 999,
+              marginBottom: 6,
+            }}
+          >
+            ✓ TEST RESULT &amp; SOLUTIONS · ATTEMPT #{result.attemptNumber || 1}
+            {result.autoSubmitted ? " · AUTO-SUBMITTED" : ""}
+          </div>
+          <h3 style={{ margin: 0, fontSize: 18, color: "#14532d" }}>{result.testTitle}</h3>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div
+            style={{
+              backgroundColor: "#16a34a",
+              color: "#ffffff",
+              padding: "8px 14px",
+              borderRadius: 8,
+              textAlign: "right",
+            }}
+          >
+            <div style={{ fontSize: 18, fontWeight: 800 }}>
+              {result.score} / {result.maxScore}
+            </div>
+            <div style={{ fontSize: 11, opacity: 0.95 }}>
+              {scorePct}% Score · {accuracyPct}% Accuracy
+            </div>
+          </div>
+          {onClose && (
+            <button type="button" className="btn-secondary btn-sm" onClick={onClose}>
+              Hide
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Result Breakdown Summary */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))",
+          gap: 10,
+          marginTop: 14,
+        }}
+      >
+        <div style={{ backgroundColor: "#ffffff", border: "1px solid #bbf7d0", borderRadius: 8, padding: 10 }}>
+          <div style={{ fontSize: 11, color: "#475569" }}>Total Questions</div>
+          <div style={{ fontSize: 16, fontWeight: 700 }}>{totalQ}</div>
+        </div>
+        <div style={{ backgroundColor: "#ffffff", border: "1px solid #bbf7d0", borderRadius: 8, padding: 10 }}>
+          <div style={{ fontSize: 11, color: "#15803d" }}>Correct</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#15803d" }}>{correctCount}</div>
+        </div>
+        <div style={{ backgroundColor: "#ffffff", border: "1px solid #bbf7d0", borderRadius: 8, padding: 10 }}>
+          <div style={{ fontSize: 11, color: "#b91c1c" }}>Incorrect</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#b91c1c" }}>{incorrectCount}</div>
+        </div>
+        <div style={{ backgroundColor: "#ffffff", border: "1px solid #bbf7d0", borderRadius: 8, padding: 10 }}>
+          <div style={{ fontSize: 11, color: "#475569" }}>Unanswered</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "#334155" }}>{unansweredCount}</div>
+        </div>
+      </div>
+
+      {/* Filter Pills for Solutions */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 10,
+          marginTop: 16,
+        }}
+      >
+        <strong style={{ fontSize: 14, color: "#14532d" }}>
+          Question-by-Question Solutions ({visibleItems.length})
+        </strong>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className={filterMode === "all" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+            onClick={() => setFilterMode("all")}
+          >
+            All ({reviewItems.length})
+          </button>
+          <button
+            type="button"
+            className={filterMode === "wrong" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+            onClick={() => setFilterMode("wrong")}
+          >
+            Needs Review ({incorrectCount + unansweredCount})
+          </button>
+          <button
+            type="button"
+            className={filterMode === "correct" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+            onClick={() => setFilterMode("correct")}
+          >
+            Correct ({correctCount})
+          </button>
+        </div>
+      </div>
+
+      {/* Question Solution Cards */}
+      <div className="stack" style={{ marginTop: 12 }}>
+        {visibleItems.map((r, idx) => {
+          const outcome = getQuestionOutcome(r);
+          const badgeStyle =
+            outcome === "correct"
+              ? { backgroundColor: "#dcfce7", color: "#166534", border: "1px solid #86efac" }
+              : outcome === "incorrect"
+              ? { backgroundColor: "#fee2e2", color: "#991b1b", border: "1px solid #fca5a5" }
+              : { backgroundColor: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1" };
+          const outcomeLabel =
+            outcome === "correct" ? "Correct" : outcome === "incorrect" ? "Incorrect" : "Unanswered";
+
+          const yourFormatted = formatOptionValue(r.submittedAnswer, r.optionsJson);
+          const correctFormatted = formatOptionValue(r.correctAnswer, r.optionsJson);
+
+          return (
+            <div
+              key={r.questionId || idx}
+              style={{
+                backgroundColor: "#ffffff",
+                border: "1px solid #cbd5e1",
+                borderRadius: 10,
+                padding: 14,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ fontWeight: 600, fontSize: 15 }}>
+                  Q{idx + 1}. {r.prompt}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span
+                    style={{
+                      ...badgeStyle,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                    }}
+                  >
+                    {outcomeLabel}
+                  </span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: "#0f172a" }}>
+                    Marks: {Number(r.marksAwarded) > 0 ? `+${r.marksAwarded}` : r.marksAwarded ?? 0}
+                  </span>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  marginTop: 10,
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                  gap: 8,
+                  fontSize: 13,
+                }}
+              >
+                <div
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 6,
+                    backgroundColor: outcome === "incorrect" ? "#fef2f2" : "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                  }}
+                >
+                  <span style={{ color: "#64748b" }}>Your Answer: </span>
+                  <strong>{yourFormatted}</strong>
+                </div>
+                <div
+                  style={{
+                    padding: "8px 10px",
+                    borderRadius: 6,
+                    backgroundColor: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                  }}
+                >
+                  <span style={{ color: "#15803d" }}>Correct Answer: </span>
+                  <strong style={{ color: "#14532d" }}>{correctFormatted}</strong>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: "10px 12px",
+                  borderRadius: 8,
+                  backgroundColor: "#f8fafc",
+                  borderLeft: "4px solid #0f766e",
+                  fontSize: 13,
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong style={{ color: "#0f766e" }}>Solution &amp; Explanation: </strong>
+                <span>
+                  {r.explanation && r.explanation.trim()
+                    ? r.explanation
+                    : "Detailed explanation was not provided for this question."}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {attemptHistory.length > 0 && (
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: "1px solid #bbf7d0",
+            fontSize: 13,
+            color: "#14532d",
+          }}
+        >
+          <strong>Attempt History:</strong>{" "}
+          {attemptHistory
+            .map((a) => `Attempt #${a.attemptNumber}: ${a.score}/${a.maxScore}`)
+            .join(" · ")}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ExamConsoleView({
   attempt,
   answersMap,
@@ -29,7 +365,6 @@ function ExamConsoleView({
   secondsLeft,
   submitting,
   onSubmit,
-  isPopupWindow = false,
 }) {
   const questions = attempt?.review || [];
   const activeQ = questions[currentQIndex] || null;
@@ -37,7 +372,6 @@ function ExamConsoleView({
 
   async function toggleFullScreen() {
     try {
-      const targetDoc = isPopupWindow && window.opener ? document : document;
       if (!document.fullscreenElement && document.documentElement?.requestFullscreen) {
         await document.documentElement.requestFullscreen();
       } else if (document.fullscreenElement && document.exitFullscreen) {
@@ -155,7 +489,6 @@ function ExamConsoleView({
           alignItems: "start",
         }}
       >
-        {/* Left Question List */}
         <aside
           style={{
             backgroundColor: "#ffffff",
@@ -173,11 +506,7 @@ function ExamConsoleView({
               const isAnswered = isAnswerProvided(answersMap[q.questionId]);
               const isMarked = Boolean(markedReviewMap[q.questionId]);
 
-              const bg = isAnswered
-                ? "#16a34a"
-                : isMarked
-                ? "#f59e0b"
-                : "#e2e8f0";
+              const bg = isAnswered ? "#16a34a" : isMarked ? "#f59e0b" : "#e2e8f0";
               const color = isAnswered || isMarked ? "#ffffff" : "#0f172a";
               const ring = isCurrent ? "0 0 0 2px #0f172a" : "none";
 
@@ -186,13 +515,6 @@ function ExamConsoleView({
                   key={q.questionId}
                   type="button"
                   onClick={() => setCurrentQIndex(idx)}
-                  title={
-                    isAnswered
-                      ? `Q${idx + 1}: Answered`
-                      : isMarked
-                      ? `Q${idx + 1}: Marked for review`
-                      : `Q${idx + 1}: Unanswered`
-                  }
                   style={{
                     height: 36,
                     borderRadius: 6,
@@ -227,7 +549,6 @@ function ExamConsoleView({
           </div>
         </aside>
 
-        {/* Single Question View */}
         {activeQ ? (
           <section
             style={{
@@ -485,18 +806,15 @@ export default function TestSeriesWorkspace({
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  // Quick test finder & expand/collapse states
   const [testSearch, setTestSearch] = useState("");
   const [expandedFolders, setExpandedFolders] = useState({});
   const [expandedSubfolders, setExpandedSubfolders] = useState({});
 
-  // Admin create form
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newPrice, setNewPrice] = useState("0");
   const [selectedTeacherIds, setSelectedTeacherIds] = useState([]);
 
-  // Teacher 2-level hierarchy forms
   const [folderTitle, setFolderTitle] = useState("");
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [subfolderTitle, setSubfolderTitle] = useState("");
@@ -509,7 +827,6 @@ export default function TestSeriesWorkspace({
   const [testNegMarks, setTestNegMarks] = useState("1");
   const [selectedTestId, setSelectedTestId] = useState("");
 
-  // Question builder
   const [qType, setQType] = useState("SingleChoice");
   const [qPrompt, setQPrompt] = useState("");
   const [qOptions, setQOptions] = useState(["", "", "", ""]);
@@ -520,7 +837,6 @@ export default function TestSeriesWorkspace({
   const [qCustomNeg, setQCustomNeg] = useState("");
   const [qExplanation, setQExplanation] = useState("");
 
-  // Pre-exam briefing, full-screen exam runner & scorecard
   const [pendingTestMeta, setPendingTestMeta] = useState(null);
   const [activeAttempt, setActiveAttempt] = useState(null);
   const [answersMap, setAnswersMap] = useState({});
@@ -725,6 +1041,34 @@ export default function TestSeriesWorkspace({
   function applyMarkingPreset(pos, neg) {
     setTestPosMarks(String(pos));
     setTestNegMarks(String(neg));
+  }
+
+  async function handleViewTestResult(testItem) {
+    if (!testItem?.id) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`${apiBase}/api/test-series/tests/${testItem.id}/attempts`, {
+        headers: headers(),
+      });
+      const data = await parseBody(res);
+      if (!res.ok) throw new Error(data?.message || "Unable to load test result.");
+      const list = Array.isArray(data) ? data : [];
+      if (list.length === 0) {
+        onError?.("No submitted attempt found for this test yet.");
+        return;
+      }
+      setAttemptHistory(list);
+      const latest = list[0];
+      setLatestResult({
+        ...latest,
+        testTitle: latest.testTitle || testItem.title,
+        testItemId: latest.testItemId || testItem.id,
+      });
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleCreateSeries(e) {
@@ -1073,6 +1417,7 @@ export default function TestSeriesWorkspace({
       }
 
       setPendingTestMeta(null);
+      setLatestResult(null);
       setActiveAttempt(data);
       setCurrentQIndex(0);
       setMarkedReviewMap({});
@@ -1162,7 +1507,6 @@ export default function TestSeriesWorkspace({
     }
   }
 
-  // Render React ExamConsoleView inside opened popup window when available
   const [popupContainer, setPopupContainer] = useState(null);
   useEffect(() => {
     if (!activeAttempt || activeAttempt.submittedAtUtc) {
@@ -1192,7 +1536,7 @@ export default function TestSeriesWorkspace({
               ? "Configure test series packages, pricing, teacher assignments, and exam structure."
               : role === "Teacher"
               ? "Plan folders, subfolders, timed tests, marking schemes, and question banks."
-              : "Browse Series → Folder → Subfolder → Test, start in a new full-screen window, and review scorecards."}
+              : "Browse Series → Folder → Subfolder → Test, take exams in full screen, and review results & solutions."}
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={loadSeries} disabled={loading}>
@@ -1263,7 +1607,6 @@ export default function TestSeriesWorkspace({
         </details>
       )}
 
-      {/* Series Selection */}
       <div className="course-grid">
         {seriesList.map((s) => (
           <div
@@ -1720,7 +2063,6 @@ export default function TestSeriesWorkspace({
             </div>
           )}
 
-          {/* Pre-Exam Briefing Card ("Start Test" -> "Start") */}
           {isStudent && pendingTestMeta && (
             <div className="mini-card" style={{ marginBottom: 16, border: "1.5px solid #0f766e" }}>
               <div className="banner-kicker">EXAM BRIEFING · NEW WINDOW &amp; FULL SCREEN</div>
@@ -1770,12 +2112,10 @@ export default function TestSeriesWorkspace({
                 secondsLeft={secondsLeft}
                 submitting={loading}
                 onSubmit={handleSubmitAttempt}
-                isPopupWindow={true}
               />,
               popupContainer
             )}
 
-          {/* Full-Screen Fallback Overlay (if popup window was blocked by browser) */}
           {activeAttempt && !activeAttempt.submittedAtUtc && !popupContainer && (
             <div style={{ position: "fixed", inset: 0, zIndex: 9999, overflowY: "auto" }}>
               <ExamConsoleView
@@ -1789,80 +2129,16 @@ export default function TestSeriesWorkspace({
                 secondsLeft={secondsLeft}
                 submitting={loading}
                 onSubmit={handleSubmitAttempt}
-                isPopupWindow={false}
               />
             </div>
           )}
 
-          {/* Green Final Submit Confirmation Box & Scorecard */}
-          {latestResult && (
-            <div
-              style={{
-                marginTop: 16,
-                marginBottom: 16,
-                backgroundColor: "#dcfce7",
-                border: "2px solid #16a34a",
-                borderRadius: 10,
-                padding: 18,
-                color: "#14532d",
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-                <strong style={{ fontSize: 16 }}>
-                  ✓ Exam Submitted — {latestResult.testTitle} (Attempt #{latestResult.attemptNumber})
-                </strong>
-                <span
-                  style={{
-                    backgroundColor: "#16a34a",
-                    color: "#ffffff",
-                    fontWeight: 700,
-                    padding: "4px 12px",
-                    borderRadius: 999,
-                    fontSize: 13,
-                  }}
-                >
-                  Score: {latestResult.score} / {latestResult.maxScore}
-                </span>
-              </div>
+          <ResultAndSolutionsPanel
+            result={latestResult}
+            attemptHistory={attemptHistory}
+            onClose={() => setLatestResult(null)}
+          />
 
-              <div className="course-stats" style={{ marginTop: 8, color: "#166534" }}>
-                <span>Correct: {latestResult.correctCount}</span>
-                <span>·</span>
-                <span>Incorrect: {latestResult.incorrectCount}</span>
-                <span>·</span>
-                <span>Unanswered: {latestResult.unansweredCount}</span>
-                {latestResult.autoSubmitted && <span>· Auto-submitted</span>}
-              </div>
-
-              <div className="stack" style={{ marginTop: 12 }}>
-                {(latestResult.review || []).map((r, i) => (
-                  <div
-                    key={r.questionId}
-                    className="mini-card"
-                    style={{ backgroundColor: "#ffffff", color: "#0f172a" }}
-                  >
-                    <div><strong>Q{i + 1}.</strong> {r.prompt}</div>
-                    <div className="muted-sm" style={{ marginTop: 4 }}>
-                      Your Answer: <strong>{r.submittedAnswer || "—"}</strong> | Correct: <strong>{r.correctAnswer}</strong> | Marks: <strong>{r.marksAwarded}</strong>
-                    </div>
-                    {r.explanation && (
-                      <div className="muted-sm" style={{ marginTop: 4 }}>
-                        Explanation: {r.explanation}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {attemptHistory.length > 1 && (
-                <div className="muted-sm" style={{ marginTop: 10, color: "#166534" }}>
-                  Past attempts: {attemptHistory.map((a) => `#${a.attemptNumber}: ${a.score}/${a.maxScore}`).join(" · ")}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Hierarchy View: Series -> Folder -> Subfolder -> Test */}
           {isStudent && !detail.isUnlocked ? (
             <div className="lock-banner">
               <strong>Locked:</strong> Unlock this test series above to browse folders, subfolders, and start timed tests.
@@ -1951,9 +2227,28 @@ export default function TestSeriesWorkspace({
                                               )}
                                               <div className="resource-sub">
                                                 {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
-                                                {t.attemptCount > 0 ? ` · Attempts: ${t.attemptCount}` : ""}
-                                                {t.bestScore != null ? ` · Best: ${t.bestScore}` : ""}
                                               </div>
+                                              {isStudent && (
+                                                <div style={{ marginTop: 6, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                                  {t.bestScore != null ? (
+                                                    <span
+                                                      style={{
+                                                        backgroundColor: "#dcfce7",
+                                                        color: "#166534",
+                                                        border: "1px solid #86efac",
+                                                        fontWeight: 700,
+                                                        fontSize: 12,
+                                                        padding: "2px 8px",
+                                                        borderRadius: 999,
+                                                      }}
+                                                    >
+                                                      Result: Best {t.bestScore} ({t.attemptCount || 1} attempt{(t.attemptCount || 1) > 1 ? "s" : ""})
+                                                    </span>
+                                                  ) : (
+                                                    <span className="muted-sm">Result: Not attempted yet</span>
+                                                  )}
+                                                </div>
+                                              )}
                                             </div>
                                             <div className="actions">
                                               {isStaff && (
@@ -1969,6 +2264,16 @@ export default function TestSeriesWorkspace({
                                                   }
                                                 >
                                                   Manage Qs
+                                                </button>
+                                              )}
+                                              {isStudent && (t.attemptCount > 0 || t.bestScore != null) && (
+                                                <button
+                                                  type="button"
+                                                  disabled={loading}
+                                                  className="btn-secondary btn-sm"
+                                                  onClick={() => handleViewTestResult(t)}
+                                                >
+                                                  View Result &amp; Solutions
                                                 </button>
                                               )}
                                               {isStudent && (
