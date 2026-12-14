@@ -847,6 +847,9 @@ export default function TestSeriesWorkspace({
   const [attemptHistory, setAttemptHistory] = useState([]);
   const [studentSeriesAttempts, setStudentSeriesAttempts] = useState([]);
   const [loadingStudentAttempts, setLoadingStudentAttempts] = useState(false);
+  const [marksSearch, setMarksSearch] = useState("");
+  const [marksFilter, setMarksFilter] = useState("best");
+  const [marksSort, setMarksSort] = useState("recent");
 
   const examWindowRef = useRef(null);
   const submitHandlerRef = useRef(null);
@@ -2278,21 +2281,19 @@ export default function TestSeriesWorkspace({
           />
 
           {isStudent && (
-            <details className="collapsible-panel" open style={{ marginBottom: 16 }}>
+            <details className="collapsible-panel" open style={{ marginBottom: 14 }}>
               <summary className="collapsible-summary">
-                <span>📊 My Attempted Tests &amp; Performance Report</span>
+                <span>📋 Marks Board</span>
                 <span className="batch-pill">
-                  {studentSeriesAttempts.length} Attempt{studentSeriesAttempts.length === 1 ? "" : "s"}
+                  {new Set(studentSeriesAttempts.map((a) => a.testItemId)).size} Tests · {studentSeriesAttempts.length} Attempts
                 </span>
               </summary>
-              <div className="collapsible-content">
+              <div className="collapsible-content" style={{ padding: 12 }}>
                 {loadingStudentAttempts ? (
-                  <div className="muted-sm">Loading your test attempts and marks...</div>
+                  <div className="muted-sm">Loading marks board...</div>
                 ) : studentSeriesAttempts.length === 0 ? (
-                  <div className="mini-card">
-                    <div className="muted-sm">
-                      You have not completed any test in <strong>{detail.title}</strong> yet. Start any test below to view your marks and solutions here.
-                    </div>
+                  <div className="muted-sm">
+                    No test marks recorded in <strong>{detail.title}</strong> yet.
                   </div>
                 ) : (() => {
                   const uniqueTestsAttempted = new Set(studentSeriesAttempts.map((a) => a.testItemId)).size;
@@ -2306,144 +2307,222 @@ export default function TestSeriesWorkspace({
                     return Math.max(best, p);
                   }, 0);
 
+                  // Group attempts per test so we can show best or all attempts cleanly
+                  const attemptsByTest = new Map();
+                  for (const a of studentSeriesAttempts) {
+                    const key = a.testItemId || a.testTitle;
+                    if (!attemptsByTest.has(key)) attemptsByTest.set(key, []);
+                    attemptsByTest.get(key).push(a);
+                  }
+
+                  let rows = [];
+                  if (marksFilter === "best") {
+                    for (const [key, list] of attemptsByTest.entries()) {
+                      const bestItem = [...list].sort((x, y) => {
+                        const px = (Number(x.maxScore) || 0) > 0 ? (Number(x.score) || 0) / Number(x.maxScore) : -1;
+                        const py = (Number(y.maxScore) || 0) > 0 ? (Number(y.score) || 0) / Number(y.maxScore) : -1;
+                        if (py !== px) return py - px;
+                        return new Date(y.submittedAtUtc || 0) - new Date(x.submittedAtUtc || 0);
+                      })[0];
+                      rows.push({ ...bestItem, _groupKey: key, _totalAttempts: list.length });
+                    }
+                  } else {
+                    rows = studentSeriesAttempts.map((a) => ({
+                      ...a,
+                      _groupKey: a.testItemId || a.testTitle,
+                      _totalAttempts: (attemptsByTest.get(a.testItemId || a.testTitle) || []).length,
+                    }));
+                  }
+
+                  const q = marksSearch.trim().toLowerCase();
+                  if (q) {
+                    rows = rows.filter(
+                      (r) =>
+                        (r.testTitle || "").toLowerCase().includes(q) ||
+                        (r.path || "").toLowerCase().includes(q)
+                    );
+                  }
+
+                  if (marksFilter === "low") {
+                    rows = rows.filter((r) => {
+                      const m = Number(r.maxScore) || 0;
+                      const p = m > 0 ? ((Number(r.score) || 0) / m) * 100 : 0;
+                      return p < 60;
+                    });
+                  }
+
+                  rows.sort((a, b) => {
+                    const ma = Number(a.maxScore) || 0;
+                    const mb = Number(b.maxScore) || 0;
+                    const pa = ma > 0 ? (Number(a.score) || 0) / ma : 0;
+                    const pb = mb > 0 ? (Number(b.score) || 0) / mb : 0;
+                    if (marksSort === "high") return pb - pa;
+                    if (marksSort === "low") return pa - pb;
+                    return new Date(b.submittedAtUtc || b.startedAtUtc || 0) - new Date(a.submittedAtUtc || a.startedAtUtc || 0);
+                  });
+
                   return (
-                    <div className="stack">
-                      {/* Professional KPI Summary Cards */}
+                    <div style={{ display: "grid", gap: 10 }}>
+                      {/* Compact Single-Row KPI Strip */}
                       <div
                         style={{
                           display: "grid",
-                          gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))",
-                          gap: 10,
+                          gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+                          gap: 8,
                         }}
                       >
-                        <div style={{ backgroundColor: "#ffffff", border: "1px solid #cbd5e1", borderRadius: 10, padding: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase" }}>
-                            Tests Given
-                          </div>
-                          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
-                            {uniqueTestsAttempted}
-                          </div>
-                          <div style={{ fontSize: 11, color: "#475569" }}>
-                            {studentSeriesAttempts.length} total attempts
-                          </div>
+                        <div style={{ backgroundColor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Tests</div>
+                          <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>{uniqueTestsAttempted}</div>
                         </div>
-
-                        <div style={{ backgroundColor: "#f0fdf4", border: "1px solid #86efac", borderRadius: 10, padding: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: "#15803d", textTransform: "uppercase" }}>
-                            Cumulative Marks
-                          </div>
-                          <div style={{ fontSize: 20, fontWeight: 800, color: "#14532d", marginTop: 2 }}>
-                            {totalScored} / {totalMax}
-                          </div>
-                          <div style={{ fontSize: 11, color: "#166534" }}>
-                            Across all attempts
-                          </div>
+                        <div style={{ backgroundColor: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#15803d", textTransform: "uppercase" }}>Total Marks</div>
+                          <div style={{ fontSize: 15, fontWeight: 800, color: "#14532d" }}>{totalScored}/{totalMax}</div>
                         </div>
-
-                        <div style={{ backgroundColor: "#ffffff", border: "1px solid #cbd5e1", borderRadius: 10, padding: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase" }}>
-                            Average Score
-                          </div>
-                          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f766e", marginTop: 2 }}>
-                            {avgPct}%
-                          </div>
-                          <div style={{ fontSize: 11, color: "#475569" }}>
-                            Overall accuracy
-                          </div>
+                        <div style={{ backgroundColor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Avg %</div>
+                          <div style={{ fontSize: 15, fontWeight: 800, color: "#0f766e" }}>{avgPct}%</div>
                         </div>
-
-                        <div style={{ backgroundColor: "#ffffff", border: "1px solid #cbd5e1", borderRadius: 10, padding: 12 }}>
-                          <div style={{ fontSize: 11, fontWeight: 600, color: "#64748b", textTransform: "uppercase" }}>
-                            Best Percentage
-                          </div>
-                          <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
-                            {bestPct}%
-                          </div>
-                          <div style={{ fontSize: 11, color: "#475569" }}>
-                            Peak test score
-                          </div>
+                        <div style={{ backgroundColor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px" }}>
+                          <div style={{ fontSize: 10, fontWeight: 700, color: "#64748b", textTransform: "uppercase" }}>Best %</div>
+                          <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>{bestPct}%</div>
                         </div>
                       </div>
 
-                      {/* Attempted Tests List with Marks & Solutions Trigger */}
-                      <div className="stack">
-                        {studentSeriesAttempts.map((att, idx) => {
-                          const s = Number(att.score) || 0;
-                          const m = Number(att.maxScore) || 0;
-                          const pct = m > 0 ? Math.round((s / m) * 100) : 0;
-                          const submittedDate = att.submittedAtUtc
-                            ? new Date(att.submittedAtUtc).toLocaleDateString("en-IN", {
-                                day: "2-digit",
-                                month: "short",
-                                year: "numeric",
-                              })
-                            : "Completed";
+                      {/* Compact Search, View & Sort Toolbar */}
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+                        <input
+                          type="text"
+                          value={marksSearch}
+                          onChange={(e) => setMarksSearch(e.target.value)}
+                          placeholder="Filter test by name or folder..."
+                          style={{ flex: "1 1 180px", minWidth: 150, padding: "6px 10px", fontSize: 13 }}
+                        />
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          <button
+                            type="button"
+                            className={marksFilter === "best" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                            onClick={() => setMarksFilter("best")}
+                          >
+                            Best / Test
+                          </button>
+                          <button
+                            type="button"
+                            className={marksFilter === "all" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                            onClick={() => setMarksFilter("all")}
+                          >
+                            All Attempts
+                          </button>
+                          <button
+                            type="button"
+                            className={marksFilter === "low" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
+                            onClick={() => setMarksFilter("low")}
+                          >
+                            &lt; 60%
+                          </button>
+                          <select
+                            className="batch-select"
+                            value={marksSort}
+                            onChange={(e) => setMarksSort(e.target.value)}
+                            style={{ padding: "5px 8px", fontSize: 12 }}
+                          >
+                            <option value="recent">Sort: Recent</option>
+                            <option value="high">Sort: Highest %</option>
+                            <option value="low">Sort: Lowest %</option>
+                          </select>
+                        </div>
+                      </div>
 
-                          return (
-                            <div
-                              key={att.attemptId || `${att.testItemId}-${idx}`}
-                              style={{
-                                backgroundColor: "#ffffff",
-                                border: "1px solid #cbd5e1",
-                                borderRadius: 10,
-                                padding: 14,
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                flexWrap: "wrap",
-                                gap: 12,
-                              }}
-                            >
-                              <div>
-                                <div style={{ fontSize: 11, fontWeight: 600, color: "#0f766e" }}>
-                                  {att.path} · Attempt #{att.attemptNumber || 1} · {submittedDate}
-                                </div>
-                                <div style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", marginTop: 2 }}>
-                                  {att.testTitle}
-                                </div>
-                                <div style={{ fontSize: 12, color: "#475569", marginTop: 4 }}>
-                                  Correct: <strong style={{ color: "#15803d" }}>{att.correctCount ?? 0}</strong> ·{" "}
-                                  Incorrect: <strong style={{ color: "#b91c1c" }}>{att.incorrectCount ?? 0}</strong> ·{" "}
-                                  Unanswered: <strong>{att.unansweredCount ?? 0}</strong>
-                                </div>
-                              </div>
+                      {/* Compact Dense Marks Rows */}
+                      {rows.length === 0 ? (
+                        <div className="muted-sm">No tests match the current filter.</div>
+                      ) : (
+                        <div style={{ display: "grid", gap: 6, maxHeight: 360, overflowY: "auto", paddingRight: 2 }}>
+                          {rows.map((r, idx) => {
+                            const s = Number(r.score) || 0;
+                            const m = Number(r.maxScore) || 0;
+                            const pct = m > 0 ? Math.max(0, Math.min(100, Math.round((s / m) * 100))) : 0;
+                            const isGood = pct >= 60;
+                            const barColor = pct >= 75 ? "#16a34a" : pct >= 50 ? "#0f766e" : "#dc2626";
 
-                              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                                <div
-                                  style={{
-                                    backgroundColor: "#f0fdf4",
-                                    border: "1px solid #86efac",
-                                    borderRadius: 8,
-                                    padding: "6px 12px",
-                                    textAlign: "right",
-                                  }}
-                                >
-                                  <div style={{ fontSize: 14, fontWeight: 800, color: "#14532d" }}>
-                                    {s} / {m} Marks
+                            return (
+                              <div
+                                key={`${r.attemptId || r.testItemId}-${idx}`}
+                                style={{
+                                  backgroundColor: "#ffffff",
+                                  border: "1px solid #e2e8f0",
+                                  borderRadius: 8,
+                                  padding: "8px 12px",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 10,
+                                  flexWrap: "wrap",
+                                }}
+                              >
+                                <div style={{ minWidth: 200, flex: "1 1 220px" }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                                    <span style={{ fontWeight: 700, fontSize: 13.5, color: "#0f172a" }}>
+                                      {r.testTitle}
+                                    </span>
+                                    <span style={{ fontSize: 11, color: "#64748b" }}>
+                                      #{r.attemptNumber || 1}
+                                      {marksFilter === "best" && r._totalAttempts > 1 ? ` of ${r._totalAttempts}` : ""}
+                                    </span>
                                   </div>
-                                  <div style={{ fontSize: 11, fontWeight: 600, color: "#15803d" }}>
-                                    {pct}% Score
+                                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 1 }}>
+                                    {r.path ? `${r.path} · ` : ""}
+                                    <span style={{ color: "#15803d" }}>✓{r.correctCount ?? 0}</span>{" "}
+                                    <span style={{ color: "#b91c1c" }}>✕{r.incorrectCount ?? 0}</span>{" "}
+                                    <span>○{r.unansweredCount ?? 0}</span>
+                                  </div>
+                                </div>
+
+                                <div style={{ width: 96 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 700 }}>
+                                    <span style={{ color: isGood ? "#14532d" : "#991b1b" }}>
+                                      {s}/{m}
+                                    </span>
+                                    <span style={{ color: barColor }}>{pct}%</span>
+                                  </div>
+                                  <div
+                                    style={{
+                                      height: 5,
+                                      borderRadius: 999,
+                                      backgroundColor: "#e2e8f0",
+                                      overflow: "hidden",
+                                      marginTop: 3,
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        width: `${pct}%`,
+                                        height: "100%",
+                                        backgroundColor: barColor,
+                                      }}
+                                    />
                                   </div>
                                 </div>
 
                                 <button
                                   type="button"
                                   disabled={loading}
-                                  className="btn-primary btn-sm"
+                                  className="btn-secondary btn-sm"
+                                  style={{ padding: "4px 9px", fontSize: 12 }}
                                   onClick={() => {
                                     setAttemptHistory(
-                                      studentSeriesAttempts.filter((x) => x.testItemId === att.testItemId)
+                                      studentSeriesAttempts.filter((x) => x.testItemId === r.testItemId)
                                     );
-                                    setLatestResult(att);
+                                    setLatestResult(r);
                                   }}
                                 >
-                                  Result &amp; Solutions
+                                  Solutions
                                 </button>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
