@@ -134,7 +134,7 @@ function AuthWorkspace() {
 
   async function loadTeachers(activeToken) {
     const resolved = getActiveToken(activeToken);
-    if (!resolved) {
+    if (!resolved || auth?.role !== "Admin") {
       setTeachers([]);
       return;
     }
