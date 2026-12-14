@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export default function TestSeriesWorkspace({
   apiBase,
@@ -12,6 +12,11 @@ export default function TestSeriesWorkspace({
   const [selectedSeriesId, setSelectedSeriesId] = useState("");
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  // Quick test finder & expand/collapse states
+  const [testSearch, setTestSearch] = useState("");
+  const [expandedFolders, setExpandedFolders] = useState({});
+  const [expandedSubfolders, setExpandedSubfolders] = useState({});
 
   // Admin create form
   const [newTitle, setNewTitle] = useState("");
@@ -39,6 +44,8 @@ export default function TestSeriesWorkspace({
   const [qCorrectSingle, setQCorrectSingle] = useState("0");
   const [qCorrectMulti, setQCorrectMulti] = useState([]);
   const [qCorrectText, setQCorrectText] = useState("");
+  const [qCustomPos, setQCustomPos] = useState("");
+  const [qCustomNeg, setQCustomNeg] = useState("");
   const [qExplanation, setQExplanation] = useState("");
 
   // Student attempt runner & scorecard
@@ -47,6 +54,8 @@ export default function TestSeriesWorkspace({
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [latestResult, setLatestResult] = useState(null);
   const [attemptHistory, setAttemptHistory] = useState([]);
+
+  const isStaff = role === "Teacher" || role === "Admin";
 
   function headers(extra = {}) {
     return {
@@ -93,22 +102,30 @@ export default function TestSeriesWorkspace({
       if (!res.ok) return;
       const data = await parseBody(res);
       setDetail(data);
+
+      const folderMap = {};
+      const subMap = {};
+      for (const f of data?.folders || []) {
+        folderMap[f.id] = true;
+        for (const sf of f.subfolders || []) {
+          subMap[sf.id] = true;
+        }
+      }
+      setExpandedFolders((prev) => ({ ...folderMap, ...prev }));
+      setExpandedSubfolders((prev) => ({ ...subMap, ...prev }));
+
       const firstFolder = data?.folders?.[0];
       if (firstFolder) {
-        setSelectedFolderId((prev) =>
-          data.folders.some((f) => f.id === prev) ? prev : firstFolder.id
-        );
-        const fObj = data.folders.find((f) => f.id === selectedFolderId) || firstFolder;
-        const firstSub = fObj?.subfolders?.[0];
+        const validFolder = data.folders.find((f) => f.id === selectedFolderId) || firstFolder;
+        setSelectedFolderId(validFolder.id);
+        const firstSub = validFolder?.subfolders?.[0];
         if (firstSub) {
-          setSelectedSubfolderId((prev) =>
-            fObj.subfolders.some((sf) => sf.id === prev) ? prev : firstSub.id
-          );
-          const sfObj = fObj.subfolders.find((sf) => sf.id === selectedSubfolderId) || firstSub;
-          const firstTest = sfObj?.tests?.[0];
+          const validSub = validFolder.subfolders.find((sf) => sf.id === selectedSubfolderId) || firstSub;
+          setSelectedSubfolderId(validSub.id);
+          const firstTest = validSub?.tests?.[0];
           if (firstTest) {
             setSelectedTestId((prev) =>
-              sfObj.tests.some((t) => t.id === prev) ? prev : firstTest.id
+              validSub.tests.some((t) => t.id === prev) ? prev : firstTest.id
             );
           }
         }
@@ -140,6 +157,74 @@ export default function TestSeriesWorkspace({
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [activeAttempt?.attemptId, activeAttempt?.expiresAtUtc, activeAttempt?.submittedAtUtc]);
+
+  const allTestsWithPath = useMemo(() => {
+    if (!detail?.folders) return [];
+    const rows = [];
+    for (const f of detail.folders) {
+      for (const sf of f.subfolders || []) {
+        for (const t of sf.tests || []) {
+          const maxMarks = (t.questions || []).reduce(
+            (sum, q) => sum + Number(q.positiveMarks ?? t.positiveMarks ?? 0),
+            0
+          );
+          rows.push({
+            ...t,
+            folderId: f.id,
+            folderTitle: f.title,
+            subfolderId: sf.id,
+            subfolderTitle: sf.title,
+            path: `${f.title} › ${sf.title} › ${t.title}`,
+            computedMaxMarks: maxMarks,
+          });
+        }
+      }
+    }
+    return rows;
+  }, [detail]);
+
+  const filteredTests = useMemo(() => {
+    const q = testSearch.trim().toLowerCase();
+    if (!q) return allTestsWithPath;
+    return allTestsWithPath.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.subfolderTitle.toLowerCase().includes(q) ||
+        t.folderTitle.toLowerCase().includes(q) ||
+        (t.description || "").toLowerCase().includes(q)
+    );
+  }, [allTestsWithPath, testSearch]);
+
+  const activePlannerTest = useMemo(() => {
+    if (!allTestsWithPath.length) return null;
+    return allTestsWithPath.find((t) => t.id === selectedTestId) || allTestsWithPath[0];
+  }, [allTestsWithPath, selectedTestId]);
+
+  function setAllNodesExpanded(expand) {
+    const fMap = {};
+    const sMap = {};
+    for (const f of detail?.folders || []) {
+      fMap[f.id] = expand;
+      for (const sf of f.subfolders || []) {
+        sMap[sf.id] = expand;
+      }
+    }
+    setExpandedFolders(fMap);
+    setExpandedSubfolders(sMap);
+  }
+
+  function jumpToTest(row) {
+    setSelectedFolderId(row.folderId);
+    setSelectedSubfolderId(row.subfolderId);
+    setSelectedTestId(row.id);
+    setExpandedFolders((prev) => ({ ...prev, [row.folderId]: true }));
+    setExpandedSubfolders((prev) => ({ ...prev, [row.subfolderId]: true }));
+  }
+
+  function applyMarkingPreset(pos, neg) {
+    setTestPosMarks(String(pos));
+    setTestNegMarks(String(neg));
+  }
 
   async function handleCreateSeries(e) {
     e.preventDefault();
@@ -294,7 +379,10 @@ export default function TestSeriesWorkspace({
       const data = await parseBody(res);
       if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
       setFolderTitle("");
-      if (data?.id) setSelectedFolderId(data.id);
+      if (data?.id) {
+        setSelectedFolderId(data.id);
+        setExpandedFolders((prev) => ({ ...prev, [data.id]: true }));
+      }
       await loadDetail(detail.id);
       onNotify?.(`Created folder "${data.title}".`);
     } catch (err) {
@@ -306,10 +394,11 @@ export default function TestSeriesWorkspace({
 
   async function handleCreateSubfolder(e) {
     e.preventDefault();
-    if (!selectedFolderId || !subfolderTitle.trim()) return;
+    const targetFolder = selectedFolderId || detail?.folders?.[0]?.id;
+    if (!targetFolder || !subfolderTitle.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/test-series/folders/${selectedFolderId}/subfolders`, {
+      const res = await fetch(`${apiBase}/api/test-series/folders/${targetFolder}/subfolders`, {
         method: "POST",
         headers: headers({ "Content-Type": "application/json" }),
         body: JSON.stringify({ title: subfolderTitle.trim(), sortOrder: 1 }),
@@ -317,7 +406,11 @@ export default function TestSeriesWorkspace({
       const data = await parseBody(res);
       if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
       setSubfolderTitle("");
-      if (data?.id) setSelectedSubfolderId(data.id);
+      setExpandedFolders((prev) => ({ ...prev, [targetFolder]: true }));
+      if (data?.id) {
+        setSelectedSubfolderId(data.id);
+        setExpandedSubfolders((prev) => ({ ...prev, [data.id]: true }));
+      }
       await loadDetail(detail.id);
       onNotify?.(`Created subfolder "${data.title}".`);
     } catch (err) {
@@ -329,10 +422,11 @@ export default function TestSeriesWorkspace({
 
   async function handleCreateTest(e) {
     e.preventDefault();
-    if (!selectedSubfolderId || !testTitle.trim()) return;
+    const targetSub = selectedSubfolderId || detail?.folders?.[0]?.subfolders?.[0]?.id;
+    if (!targetSub || !testTitle.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/test-series/subfolders/${selectedSubfolderId}/tests`, {
+      const res = await fetch(`${apiBase}/api/test-series/subfolders/${targetSub}/tests`, {
         method: "POST",
         headers: headers({ "Content-Type": "application/json" }),
         body: JSON.stringify({
@@ -349,9 +443,10 @@ export default function TestSeriesWorkspace({
       if (!res.ok) throw new Error(data?.message || `HTTP ${res.status}`);
       setTestTitle("");
       setTestDesc("");
+      setExpandedSubfolders((prev) => ({ ...prev, [targetSub]: true }));
       if (data?.id) setSelectedTestId(data.id);
       await loadDetail(detail.id);
-      onNotify?.(`Created test "${data.title}".`);
+      onNotify?.(`Scheduled test "${data.title}".`);
     } catch (err) {
       onError?.(err.message);
     } finally {
@@ -361,7 +456,8 @@ export default function TestSeriesWorkspace({
 
   async function handleAddQuestion(e) {
     e.preventDefault();
-    if (!selectedTestId || !qPrompt.trim()) return;
+    const targetTest = activePlannerTest?.id || selectedTestId;
+    if (!targetTest || !qPrompt.trim()) return;
     const isChoice = qType === "SingleChoice" || qType === "MultipleChoice";
     const optsJson = isChoice ? JSON.stringify(qOptions.map((o, idx) => o.trim() || `Option ${idx + 1}`)) : null;
     const correctVal =
@@ -371,9 +467,12 @@ export default function TestSeriesWorkspace({
         ? JSON.stringify(qCorrectMulti)
         : qCorrectText.trim();
 
+    const parsedPos = qCustomPos === "" ? null : Math.max(0, Number(qCustomPos));
+    const parsedNeg = qCustomNeg === "" ? null : Math.max(0, Number(qCustomNeg));
+
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/test-series/tests/${selectedTestId}/questions`, {
+      const res = await fetch(`${apiBase}/api/test-series/tests/${targetTest}/questions`, {
         method: "POST",
         headers: headers({ "Content-Type": "application/json" }),
         body: JSON.stringify({
@@ -382,7 +481,9 @@ export default function TestSeriesWorkspace({
           optionsJson: optsJson,
           correctAnswer: correctVal,
           explanation: qExplanation.trim() || null,
-          sortOrder: 1,
+          customMarks: Number.isFinite(parsedPos) ? parsedPos : null,
+          customNegativeMarks: Number.isFinite(parsedNeg) ? parsedNeg : null,
+          sortOrder: (activePlannerTest?.questions?.length || 0) + 1,
         }),
       });
       const data = await parseBody(res);
@@ -392,9 +493,28 @@ export default function TestSeriesWorkspace({
       setQCorrectSingle("0");
       setQCorrectMulti([]);
       setQCorrectText("");
+      setQCustomPos("");
+      setQCustomNeg("");
       setQExplanation("");
       await loadDetail(detail.id);
-      onNotify?.("Added question to test.");
+      onNotify?.("Question added to test bank.");
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteQuestion(questionId) {
+    setLoading(true);
+    try {
+      const res = await fetch(`${apiBase}/api/test-series/questions/${questionId}`, {
+        method: "DELETE",
+        headers: headers(),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await loadDetail(detail.id);
+      onNotify?.("Removed question.");
     } catch (err) {
       onError?.(err.message);
     } finally {
@@ -482,13 +602,13 @@ export default function TestSeriesWorkspace({
     <div className="stack">
       <div className="section-head">
         <div>
-          <h2 className="section-title" style={{ margin: 0 }}>Test Series</h2>
+          <h2 className="section-title" style={{ margin: 0 }}>Test Series &amp; Exam Planner</h2>
           <p className="muted-sm">
             {role === "Admin"
-              ? "Create standalone test series (free or paid), set pricing, and assign teachers."
+              ? "Configure test series packages, pricing, teacher assignments, and exam structure."
               : role === "Teacher"
-              ? "Build folders, subfolders, timed tests, marking schemes, and questions."
-              : "Unlock test series and take timed tests with instant scorecards and explanations."}
+              ? "Plan folders, subfolders, timed tests, marking schemes, and question banks."
+              : "Unlock test series and take timed tests with instant scorecards and solutions."}
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={loadSeries} disabled={loading}>
@@ -497,59 +617,66 @@ export default function TestSeriesWorkspace({
       </div>
 
       {role === "Admin" && (
-        <form onSubmit={handleCreateSeries} className="form mini-card">
-          <strong>Create Test Series</strong>
-          <div className="two-col">
-            <input
-              type="text"
-              required
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Test series title"
-            />
-            <input
-              type="number"
-              min="0"
-              step="1"
-              value={newPrice}
-              onChange={(e) => setNewPrice(e.target.value)}
-              placeholder="Price in INR (0 = Free)"
-            />
-          </div>
-          <input
-            type="text"
-            value={newDesc}
-            onChange={(e) => setNewDesc(e.target.value)}
-            placeholder="Description"
-          />
-          {teachers.length > 0 && (
-            <div>
-              <div className="muted-sm" style={{ marginBottom: 6 }}>Assign Teachers:</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                {teachers.map((t) => {
-                  const checked = selectedTeacherIds.includes(t.id);
-                  return (
-                    <label key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          setSelectedTeacherIds((prev) =>
-                            e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)
-                          );
-                        }}
-                      />
-                      <span>{t.fullName}</span>
-                    </label>
-                  );
-                })}
+        <details className="collapsible-panel" open>
+          <summary className="collapsible-summary">
+            <span>Create New Test Series Package</span>
+            <span className="batch-pill">ADMIN</span>
+          </summary>
+          <div className="collapsible-content">
+            <form onSubmit={handleCreateSeries} className="form mini-card">
+              <div className="two-col">
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Test series title (e.g. AIAPGET Full Mock Series)"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={newPrice}
+                  onChange={(e) => setNewPrice(e.target.value)}
+                  placeholder="Price in INR (0 = Free)"
+                />
               </div>
-            </div>
-          )}
-          <button type="submit" disabled={loading} className="btn-primary btn-full">
-            {loading ? "Creating..." : "Create Test Series"}
-          </button>
-        </form>
+              <input
+                type="text"
+                value={newDesc}
+                onChange={(e) => setNewDesc(e.target.value)}
+                placeholder="Syllabus & test pattern overview"
+              />
+              {teachers.length > 0 && (
+                <div>
+                  <div className="muted-sm" style={{ marginBottom: 6 }}>Assign Faculty:</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                    {teachers.map((t) => {
+                      const checked = selectedTeacherIds.includes(t.id);
+                      return (
+                        <label key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setSelectedTeacherIds((prev) =>
+                                e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)
+                              );
+                            }}
+                          />
+                          <span>{t.fullName}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <button type="submit" disabled={loading} className="btn-primary btn-full">
+                {loading ? "Creating..." : "Create Test Series"}
+              </button>
+            </form>
+          </div>
+        </details>
       )}
 
       <div className="course-grid">
@@ -597,10 +724,12 @@ export default function TestSeriesWorkspace({
         <div className="workspace-shell">
           <div className="course-banner">
             <div>
-              <div className="banner-kicker">TEST SERIES · {Number(detail.price) > 0 ? `₹${detail.price}` : "FREE"}</div>
+              <div className="banner-kicker">
+                TEST SERIES · {Number(detail.price) > 0 ? `₹${detail.price}` : "FREE"} · {allTestsWithPath.length} TESTS
+              </div>
               <h3 className="banner-title">{detail.title}</h3>
               <div className="teachers-line">
-                Teachers: {detail.assignedTeachers?.length ? detail.assignedTeachers.map((t) => t.fullName).join(", ") : "None"}
+                Faculty: {detail.assignedTeachers?.length ? detail.assignedTeachers.map((t) => t.fullName).join(", ") : "None assigned"}
               </div>
             </div>
             {role === "Student" && !detail.isUnlocked && (
@@ -611,67 +740,128 @@ export default function TestSeriesWorkspace({
           </div>
 
           {role === "Admin" && teachers.length > 0 && (
-            <div className="mini-card" style={{ marginBottom: 12 }}>
-              <strong>Manage Assigned Teachers</strong>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 8 }}>
-                {teachers.map((t) => {
-                  const currentIds = (detail.assignedTeachers || []).map((x) => x.teacherId);
-                  const checked = currentIds.includes(t.id);
-                  return (
-                    <label key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          const next = e.target.checked
-                            ? [...currentIds, t.id]
-                            : currentIds.filter((x) => x !== t.id);
-                          handleSaveTeachers(detail.id, next);
-                        }}
-                      />
-                      <span>{t.fullName}</span>
-                    </label>
-                  );
-                })}
+            <details className="collapsible-panel" style={{ marginBottom: 12 }}>
+              <summary className="collapsible-summary">
+                <span>Manage Assigned Faculty</span>
+                <span className="batch-pill">{(detail.assignedTeachers || []).length} Assigned</span>
+              </summary>
+              <div className="collapsible-content">
+                <div className="mini-card">
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+                    {teachers.map((t) => {
+                      const currentIds = (detail.assignedTeachers || []).map((x) => x.teacherId);
+                      const checked = currentIds.includes(t.id);
+                      return (
+                        <label key={t.id} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...currentIds, t.id]
+                                : currentIds.filter((x) => x !== t.id);
+                              handleSaveTeachers(detail.id, next);
+                            }}
+                          />
+                          <span>{t.fullName}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-            </div>
+            </details>
           )}
 
-          {(role === "Teacher" || role === "Admin") && (
+          {isStaff && (
             <div className="stack" style={{ marginBottom: 16 }}>
-              <form onSubmit={handleCreateFolder} className="inline-row">
+              {/* Quick Test Locator / Search Bar */}
+              <div className="mini-card">
+                <div className="section-head" style={{ marginBottom: 8 }}>
+                  <strong>Quick Test Finder ({filteredTests.length}/{allTestsWithPath.length})</strong>
+                  <div className="actions">
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => setAllNodesExpanded(true)}>
+                      Expand All
+                    </button>
+                    <button type="button" className="btn-secondary btn-sm" onClick={() => setAllNodesExpanded(false)}>
+                      Collapse All
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="text"
-                  required
-                  value={folderTitle}
-                  onChange={(e) => setFolderTitle(e.target.value)}
-                  placeholder="New folder (e.g. Organon Mock Series)"
+                  value={testSearch}
+                  onChange={(e) => setTestSearch(e.target.value)}
+                  placeholder="Search test by name, folder, subfolder, or syllabus..."
                 />
-                <button type="submit" disabled={loading} className="btn-primary">+ Folder</button>
-              </form>
+                {testSearch.trim() && (
+                  <div className="stack" style={{ marginTop: 10 }}>
+                    {filteredTests.length === 0 ? (
+                      <div className="muted-sm">No matching tests found.</div>
+                    ) : (
+                      filteredTests.map((row) => (
+                        <div key={row.id} className="resource-row">
+                          <div>
+                            <div className="resource-title">{row.title}</div>
+                            <div className="resource-sub">
+                              {row.path} · {row.durationMinutes}m · +{row.positiveMarks}/-{row.negativeMarks} · {row.questions?.length || 0} Qs
+                            </div>
+                          </div>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => jumpToTest(row)}>
+                            Select Test
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
 
-              {(detail.folders || []).length > 0 && (
-                <form onSubmit={handleCreateSubfolder} className="inline-row">
-                  <select
-                    className="batch-select"
-                    value={selectedFolderId || detail.folders[0].id}
-                    onChange={(e) => setSelectedFolderId(e.target.value)}
-                  >
-                    {detail.folders.map((f) => (
-                      <option key={f.id} value={f.id}>Folder: {f.title}</option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    required
-                    value={subfolderTitle}
-                    onChange={(e) => setSubfolderTitle(e.target.value)}
-                    placeholder="New subfolder (e.g. Chapterwise Tests)"
-                  />
-                  <button type="submit" disabled={loading} className="btn-primary">+ Subfolder</button>
-                </form>
-              )}
+              {/* 1. Folder & Subfolder Structure Builder */}
+              <details className="collapsible-panel" open>
+                <summary className="collapsible-summary">
+                  <span>1. Plan Folders &amp; Subfolders (2-Level Hierarchy)</span>
+                  <span className="batch-pill">{(detail.folders || []).length} Folders</span>
+                </summary>
+                <div className="collapsible-content">
+                  <div className="stack">
+                    <form onSubmit={handleCreateFolder} className="inline-row">
+                      <input
+                        type="text"
+                        required
+                        value={folderTitle}
+                        onChange={(e) => setFolderTitle(e.target.value)}
+                        placeholder="Folder title (e.g. Organon & Philosophy)"
+                      />
+                      <button type="submit" disabled={loading} className="btn-primary">+ Folder</button>
+                    </form>
 
+                    {(detail.folders || []).length > 0 && (
+                      <form onSubmit={handleCreateSubfolder} className="inline-row">
+                        <select
+                          className="batch-select"
+                          value={selectedFolderId || detail.folders[0].id}
+                          onChange={(e) => setSelectedFolderId(e.target.value)}
+                        >
+                          {detail.folders.map((f) => (
+                            <option key={f.id} value={f.id}>Folder: {f.title}</option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          required
+                          value={subfolderTitle}
+                          onChange={(e) => setSubfolderTitle(e.target.value)}
+                          placeholder="Subfolder title (e.g. Minor / Major / Topic Tests)"
+                        />
+                        <button type="submit" disabled={loading} className="btn-primary">+ Subfolder</button>
+                      </form>
+                    )}
+                  </div>
+                </div>
+              </details>
+
+              {/* 2. Test Planner & Marking Scheme */}
               {(() => {
                 const activeFolder =
                   (detail.folders || []).find((f) => f.id === selectedFolderId) || detail.folders?.[0];
@@ -681,212 +871,372 @@ export default function TestSeriesWorkspace({
                   ? selectedSubfolderId
                   : subfolders[0].id;
                 return (
-                  <form onSubmit={handleCreateTest} className="form mini-card">
-                    <strong>Create Test inside Subfolder</strong>
-                    <div className="two-col">
-                      <select
-                        className="batch-select"
-                        value={activeSubId}
-                        onChange={(e) => setSelectedSubfolderId(e.target.value)}
-                      >
-                        {subfolders.map((sf) => (
-                          <option key={sf.id} value={sf.id}>Subfolder: {sf.title}</option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        required
-                        value={testTitle}
-                        onChange={(e) => setTestTitle(e.target.value)}
-                        placeholder="Test title (e.g. Test 1)"
-                      />
+                  <details className="collapsible-panel" open>
+                    <summary className="collapsible-summary">
+                      <span>2. Schedule Test, Duration &amp; Marking Scheme</span>
+                      <span className="batch-pill">
+                        {testDuration || 60}m · +{testPosMarks || 0}/-{testNegMarks || 0}
+                      </span>
+                    </summary>
+                    <div className="collapsible-content">
+                      <form onSubmit={handleCreateTest} className="form mini-card">
+                        <div className="two-col">
+                          <select
+                            className="batch-select"
+                            value={activeSubId}
+                            onChange={(e) => setSelectedSubfolderId(e.target.value)}
+                          >
+                            {subfolders.map((sf) => (
+                              <option key={sf.id} value={sf.id}>
+                                {activeFolder.title} › {sf.title}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            required
+                            value={testTitle}
+                            onChange={(e) => setTestTitle(e.target.value)}
+                            placeholder="Test name (e.g. Grand Test #01)"
+                          />
+                        </div>
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                          <span className="muted-sm">Marking Presets:</span>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => applyMarkingPreset(4, 1)}>
+                            +4 / -1
+                          </button>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => applyMarkingPreset(4, 0)}>
+                            +4 / 0
+                          </button>
+                          <button type="button" className="btn-secondary btn-sm" onClick={() => applyMarkingPreset(2, 0.5)}>
+                            +2 / -0.5
+                          </button>
+                        </div>
+
+                        <div className="two-col">
+                          <label className="form">
+                            <span className="muted-sm">Duration (Minutes)</span>
+                            <input
+                              type="number"
+                              min="1"
+                              value={testDuration}
+                              onChange={(e) => setTestDuration(e.target.value)}
+                            />
+                          </label>
+                          <label className="form">
+                            <span className="muted-sm">Correct Marks (+)</span>
+                            <input
+                              type="number"
+                              step="0.25"
+                              min="0"
+                              value={testPosMarks}
+                              onChange={(e) => setTestPosMarks(e.target.value)}
+                            />
+                          </label>
+                          <label className="form">
+                            <span className="muted-sm">Negative Marks (-)</span>
+                            <input
+                              type="number"
+                              step="0.25"
+                              min="0"
+                              value={testNegMarks}
+                              onChange={(e) => setTestNegMarks(e.target.value)}
+                            />
+                          </label>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={testDesc}
+                          onChange={(e) => setTestDesc(e.target.value)}
+                          placeholder="Instructions or covered chapters"
+                        />
+                        <button type="submit" disabled={loading} className="btn-primary btn-full">
+                          Create Test in Subfolder
+                        </button>
+                      </form>
                     </div>
-                    <div className="two-col">
-                      <input
-                        type="number"
-                        min="1"
-                        value={testDuration}
-                        onChange={(e) => setTestDuration(e.target.value)}
-                        placeholder="Duration (minutes)"
-                      />
-                      <input
-                        type="number"
-                        step="0.25"
-                        min="0"
-                        value={testPosMarks}
-                        onChange={(e) => setTestPosMarks(e.target.value)}
-                        placeholder="Positive marks (+)"
-                      />
-                      <input
-                        type="number"
-                        step="0.25"
-                        min="0"
-                        value={testNegMarks}
-                        onChange={(e) => setTestNegMarks(e.target.value)}
-                        placeholder="Negative marks (-)"
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      value={testDesc}
-                      onChange={(e) => setTestDesc(e.target.value)}
-                      placeholder="Test instructions / description"
-                    />
-                    <button type="submit" disabled={loading} className="btn-primary btn-full">Create Test</button>
-                  </form>
+                  </details>
                 );
               })()}
 
-              {(() => {
-                const allTests = (detail.folders || []).flatMap((f) =>
-                  (f.subfolders || []).flatMap((sf) =>
-                    (sf.tests || []).map((t) => ({ ...t, label: `${f.title} / ${sf.title} / ${t.title}` }))
-                  )
-                );
-                if (allTests.length === 0) return null;
-                const currentTestId = allTests.some((t) => t.id === selectedTestId) ? selectedTestId : allTests[0].id;
-                return (
-                  <form onSubmit={handleAddQuestion} className="form mini-card">
-                    <strong>Add Question to Test</strong>
-                    <div className="two-col">
-                      <select
-                        className="batch-select"
-                        value={currentTestId}
-                        onChange={(e) => setSelectedTestId(e.target.value)}
-                      >
-                        {allTests.map((t) => (
-                          <option key={t.id} value={t.id}>{t.label}</option>
-                        ))}
-                      </select>
-                      <select
-                        className="batch-select"
-                        value={qType}
-                        onChange={(e) => setQType(e.target.value)}
-                      >
-                        <option value="SingleChoice">Single Choice MCQ</option>
-                        <option value="MultipleChoice">Multiple Choice MSQ</option>
-                        <option value="Numerical">Numerical</option>
-                        <option value="Subjective">Subjective</option>
-                      </select>
-                    </div>
-                    <input
-                      type="text"
-                      required
-                      value={qPrompt}
-                      onChange={(e) => setQPrompt(e.target.value)}
-                      placeholder="Question prompt"
-                    />
-                    {(qType === "SingleChoice" || qType === "MultipleChoice") && (
+              {/* 3. Question Bank & Composer */}
+              {allTestsWithPath.length > 0 && activePlannerTest && (
+                <details className="collapsible-panel" open>
+                  <summary className="collapsible-summary">
+                    <span>3. Question Bank &amp; Composer</span>
+                    <span className="batch-pill">
+                      {(activePlannerTest.questions || []).length} Qs · Max {activePlannerTest.computedMaxMarks} Marks
+                    </span>
+                  </summary>
+                  <div className="collapsible-content">
+                    <form onSubmit={handleAddQuestion} className="form mini-card">
                       <div className="two-col">
-                        {[0, 1, 2, 3].map((idx) => (
-                          <input
-                            key={idx}
-                            type="text"
-                            required
-                            value={qOptions[idx]}
-                            onChange={(e) => {
-                              const copy = [...qOptions];
-                              copy[idx] = e.target.value;
-                              setQOptions(copy);
-                            }}
-                            placeholder={`Option ${idx + 1}`}
-                          />
-                        ))}
+                        <label className="form">
+                          <span className="muted-sm">Target Test</span>
+                          <select
+                            className="batch-select"
+                            value={activePlannerTest.id}
+                            onChange={(e) => setSelectedTestId(e.target.value)}
+                          >
+                            {allTestsWithPath.map((t) => (
+                              <option key={t.id} value={t.id}>{t.path}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="form">
+                          <span className="muted-sm">Question Format</span>
+                          <select
+                            className="batch-select"
+                            value={qType}
+                            onChange={(e) => setQType(e.target.value)}
+                          >
+                            <option value="SingleChoice">Single Choice (MCQ)</option>
+                            <option value="MultipleChoice">Multiple Choice (MSQ)</option>
+                            <option value="Numerical">Numerical Value</option>
+                            <option value="Subjective">Subjective / Descriptive</option>
+                          </select>
+                        </label>
                       </div>
-                    )}
-                    {qType === "SingleChoice" && (
-                      <select
-                        className="batch-select"
-                        value={qCorrectSingle}
-                        onChange={(e) => setQCorrectSingle(e.target.value)}
-                      >
-                        <option value="0">Correct: Option 1</option>
-                        <option value="1">Correct: Option 2</option>
-                        <option value="2">Correct: Option 3</option>
-                        <option value="3">Correct: Option 4</option>
-                      </select>
-                    )}
-                    {qType === "MultipleChoice" && (
-                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                        {[0, 1, 2, 3].map((idx) => {
-                          const strIdx = String(idx);
-                          const active = qCorrectMulti.includes(strIdx);
-                          return (
-                            <label key={idx} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                              <input
-                                type="checkbox"
-                                checked={active}
-                                onChange={(e) => {
-                                  setQCorrectMulti((prev) =>
-                                    e.target.checked ? [...prev, strIdx] : prev.filter((x) => x !== strIdx)
-                                  );
-                                }}
-                              />
-                              <span>Option {idx + 1}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {(qType === "Numerical" || qType === "Subjective") && (
+
                       <input
                         type="text"
                         required
-                        value={qCorrectText}
-                        onChange={(e) => setQCorrectText(e.target.value)}
-                        placeholder={qType === "Numerical" ? "Correct number (e.g. 42)" : "Reference answer"}
+                        value={qPrompt}
+                        onChange={(e) => setQPrompt(e.target.value)}
+                        placeholder="Enter question statement"
                       />
+
+                      {(qType === "SingleChoice" || qType === "MultipleChoice") && (
+                        <div className="two-col">
+                          {[0, 1, 2, 3].map((idx) => (
+                            <input
+                              key={idx}
+                              type="text"
+                              required
+                              value={qOptions[idx]}
+                              onChange={(e) => {
+                                const copy = [...qOptions];
+                                copy[idx] = e.target.value;
+                                setQOptions(copy);
+                              }}
+                              placeholder={`Option ${idx + 1}`}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {qType === "SingleChoice" && (
+                        <select
+                          className="batch-select"
+                          value={qCorrectSingle}
+                          onChange={(e) => setQCorrectSingle(e.target.value)}
+                        >
+                          <option value="0">Key: Option 1</option>
+                          <option value="1">Key: Option 2</option>
+                          <option value="2">Key: Option 3</option>
+                          <option value="3">Key: Option 4</option>
+                        </select>
+                      )}
+
+                      {qType === "MultipleChoice" && (
+                        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                          {[0, 1, 2, 3].map((idx) => {
+                            const strIdx = String(idx);
+                            const active = qCorrectMulti.includes(strIdx);
+                            return (
+                              <label key={idx} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={active}
+                                  onChange={(e) => {
+                                    setQCorrectMulti((prev) =>
+                                      e.target.checked ? [...prev, strIdx] : prev.filter((x) => x !== strIdx)
+                                    );
+                                  }}
+                                />
+                                <span>Key: Option {idx + 1}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {(qType === "Numerical" || qType === "Subjective") && (
+                        <input
+                          type="text"
+                          required
+                          value={qCorrectText}
+                          onChange={(e) => setQCorrectText(e.target.value)}
+                          placeholder={qType === "Numerical" ? "Exact numerical answer" : "Model answer key"}
+                        />
+                      )}
+
+                      <div className="two-col">
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0"
+                          value={qCustomPos}
+                          onChange={(e) => setQCustomPos(e.target.value)}
+                          placeholder={`Override +Marks (default ${activePlannerTest.positiveMarks})`}
+                        />
+                        <input
+                          type="number"
+                          step="0.25"
+                          min="0"
+                          value={qCustomNeg}
+                          onChange={(e) => setQCustomNeg(e.target.value)}
+                          placeholder={`Override -Marks (default ${activePlannerTest.negativeMarks})`}
+                        />
+                      </div>
+
+                      <input
+                        type="text"
+                        value={qExplanation}
+                        onChange={(e) => setQExplanation(e.target.value)}
+                        placeholder="Detailed solution & reasoning (shown to students on scorecard)"
+                      />
+
+                      <button type="submit" disabled={loading} className="btn-primary btn-full">
+                        + Save Question to {activePlannerTest.title}
+                      </button>
+                    </form>
+
+                    {(activePlannerTest.questions || []).length > 0 && (
+                      <div className="stack" style={{ marginTop: 12 }}>
+                        <div className="muted-sm" style={{ fontWeight: 600 }}>
+                          Questions in {activePlannerTest.title} ({activePlannerTest.questions.length})
+                        </div>
+                        {activePlannerTest.questions.map((q, idx) => (
+                          <div key={q.id} className="resource-row">
+                            <div>
+                              <div className="resource-title">
+                                Q{idx + 1}. {q.prompt}
+                              </div>
+                              <div className="resource-sub">
+                                {q.questionType} · +{q.positiveMarks}/-{q.negativeMarks}
+                                {q.explanation ? ` · Has explanation` : ""}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={loading}
+                              className="btn-danger btn-sm"
+                              onClick={() => handleDeleteQuestion(q.id)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
-                    <input
-                      type="text"
-                      value={qExplanation}
-                      onChange={(e) => setQExplanation(e.target.value)}
-                      placeholder="Explanation / solution note (shown after submission)"
-                    />
-                    <button type="submit" disabled={loading} className="btn-primary btn-full">Add Question</button>
-                  </form>
-                );
-              })()}
+                  </div>
+                </details>
+              )}
             </div>
           )}
 
           {role === "Student" && !detail.isUnlocked ? (
             <div className="lock-banner">
-              <strong>Locked:</strong> Unlock this test series to view folders, subfolders, and start tests.
+              <strong>Locked:</strong> Unlock this test series to browse folders, subfolders, and start timed tests.
             </div>
           ) : (
             <div className="stack">
-              {(detail.folders || []).map((folder) => (
-                <div key={folder.id} className="mini-card">
-                  <strong>📁 {folder.title}</strong>
-                  {(folder.subfolders || []).map((sub) => (
-                    <div key={sub.id} style={{ marginTop: 10, paddingLeft: 12 }}>
-                      <div className="muted-sm" style={{ fontWeight: 600 }}>📂 {sub.title}</div>
-                      {(sub.tests || []).map((t) => (
-                        <div key={t.id} className="resource-row" style={{ marginTop: 6 }}>
-                          <div>
-                            <div className="resource-title">{t.title}</div>
-                            <div className="resource-sub">
-                              {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
-                              {t.bestScore != null ? ` · Best: ${t.bestScore}` : ""}
-                            </div>
-                          </div>
-                          {role === "Student" && (
-                            <button
-                              type="button"
-                              disabled={loading}
-                              className="btn-primary btn-sm"
-                              onClick={() => handleStartTest(t.id)}
+              {(detail.folders || []).map((folder) => {
+                const folderOpen = expandedFolders[folder.id] ?? true;
+                return (
+                  <details
+                    key={folder.id}
+                    className="collapsible-panel"
+                    open={folderOpen}
+                    onToggle={(e) => setExpandedFolders((prev) => ({ ...prev, [folder.id]: e.currentTarget.open }))}
+                  >
+                    <summary className="collapsible-summary">
+                      <span>📁 {folder.title}</span>
+                      <span className="batch-pill">{(folder.subfolders || []).length} Subfolders</span>
+                    </summary>
+                    <div className="collapsible-content">
+                      <div className="stack">
+                        {(folder.subfolders || []).map((sub) => {
+                          const subOpen = expandedSubfolders[sub.id] ?? true;
+                          const matchingTests = (sub.tests || []).filter((t) => {
+                            const q = testSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              t.title.toLowerCase().includes(q) ||
+                              sub.title.toLowerCase().includes(q) ||
+                              folder.title.toLowerCase().includes(q)
+                            );
+                          });
+                          return (
+                            <details
+                              key={sub.id}
+                              className="collapsible-panel"
+                              open={subOpen}
+                              onToggle={(e) =>
+                                setExpandedSubfolders((prev) => ({ ...prev, [sub.id]: e.currentTarget.open }))
+                              }
                             >
-                              {t.attemptCount > 0 ? "Retake Test" : "Start Test"}
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                              <summary className="collapsible-summary">
+                                <span>📂 {sub.title}</span>
+                                <span className="batch-pill">{matchingTests.length} Tests</span>
+                              </summary>
+                              <div className="collapsible-content">
+                                {matchingTests.length === 0 ? (
+                                  <div className="muted-sm">No tests in this subfolder yet.</div>
+                                ) : (
+                                  <div className="stack">
+                                    {matchingTests.map((t) => (
+                                      <div key={t.id} className="resource-row">
+                                        <div>
+                                          <div className="resource-title">{t.title}</div>
+                                          <div className="resource-sub">
+                                            {t.durationMinutes} mins · +{t.positiveMarks} / -{t.negativeMarks} · {t.questionCount} Qs
+                                            {t.bestScore != null ? ` · Best: ${t.bestScore}` : ""}
+                                          </div>
+                                        </div>
+                                        <div className="actions">
+                                          {isStaff && (
+                                            <button
+                                              type="button"
+                                              className="btn-secondary btn-sm"
+                                              onClick={() =>
+                                                jumpToTest({
+                                                  ...t,
+                                                  folderId: folder.id,
+                                                  subfolderId: sub.id,
+                                                })
+                                              }
+                                            >
+                                              Manage Qs
+                                            </button>
+                                          )}
+                                          {role === "Student" && (
+                                            <button
+                                              type="button"
+                                              disabled={loading}
+                                              className="btn-primary btn-sm"
+                                              onClick={() => handleStartTest(t.id)}
+                                            >
+                                              {t.attemptCount > 0 ? "Retake Test" : "Start Test"}
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </details>
+                          );
+                        })}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              ))}
+                  </details>
+                );
+              })}
             </div>
           )}
 
