@@ -1,4 +1,476 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+function formatExamTimer(secs) {
+  const hrs = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function isAnswerProvided(val) {
+  if (val == null) return false;
+  const str = typeof val === "string" ? val.trim() : JSON.stringify(val);
+  if (!str || str === "[]" || str === "\"\"") return false;
+  return true;
+}
+
+function ExamConsoleView({
+  attempt,
+  answersMap,
+  setAnswersMap,
+  markedReviewMap,
+  setMarkedReviewMap,
+  currentQIndex,
+  setCurrentQIndex,
+  secondsLeft,
+  submitting,
+  onSubmit,
+  isPopupWindow = false,
+}) {
+  const questions = attempt?.review || [];
+  const activeQ = questions[currentQIndex] || null;
+  const answeredCount = questions.filter((q) => isAnswerProvided(answersMap[q.questionId])).length;
+
+  async function toggleFullScreen() {
+    try {
+      const targetDoc = isPopupWindow && window.opener ? document : document;
+      if (!document.fullscreenElement && document.documentElement?.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // ignore fullscreen restrictions
+    }
+  }
+
+  let parsedOpts = [];
+  if (activeQ?.optionsJson) {
+    try {
+      parsedOpts = JSON.parse(activeQ.optionsJson) || [];
+    } catch {
+      parsedOpts = [];
+    }
+  }
+  const currentVal = activeQ ? answersMap[activeQ.questionId] ?? "" : "";
+
+  return (
+    <div
+      style={{
+        minHeight: "100vh",
+        backgroundColor: "#f1f5f9",
+        color: "#0f172a",
+        display: "flex",
+        flexDirection: "column",
+        fontFamily: "system-ui, -apple-system, sans-serif",
+      }}
+    >
+      <header
+        style={{
+          position: "sticky",
+          top: 0,
+          zIndex: 20,
+          backgroundColor: "#0f172a",
+          color: "#ffffff",
+          padding: "12px 20px",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", color: "#5eead4" }}>
+            CBT EXAMINATION HALL · ATTEMPT #{attempt.attemptNumber}
+          </div>
+          <div style={{ fontSize: 17, fontWeight: 700 }}>{attempt.testTitle}</div>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, color: "#cbd5e1" }}>
+            Answered: <strong style={{ color: "#4ade80" }}>{answeredCount}</strong> / {questions.length}
+          </span>
+          <span
+            style={{
+              padding: "6px 12px",
+              borderRadius: 6,
+              fontWeight: 700,
+              fontSize: 15,
+              backgroundColor: secondsLeft <= 60 ? "#fee2e2" : "#064e3b",
+              color: secondsLeft <= 60 ? "#b91c1c" : "#a7f3d0",
+              border: `1px solid ${secondsLeft <= 60 ? "#fca5a5" : "#10b981"}`,
+            }}
+          >
+            ⏱ {formatExamTimer(secondsLeft)}
+          </span>
+          <button
+            type="button"
+            onClick={toggleFullScreen}
+            style={{
+              padding: "7px 12px",
+              borderRadius: 6,
+              border: "1px solid #475569",
+              backgroundColor: "#1e293b",
+              color: "#ffffff",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            Full Screen
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => onSubmit(false)}
+            style={{
+              padding: "8px 16px",
+              borderRadius: 6,
+              border: "none",
+              backgroundColor: "#16a34a",
+              color: "#ffffff",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            {submitting ? "Submitting..." : "Submit Exam"}
+          </button>
+        </div>
+      </header>
+
+      <div
+        style={{
+          flex: 1,
+          maxWidth: 1240,
+          width: "100%",
+          margin: "0 auto",
+          padding: 20,
+          display: "grid",
+          gridTemplateColumns: "240px minmax(0, 1fr)",
+          gap: 20,
+          alignItems: "start",
+        }}
+      >
+        {/* Left Question List */}
+        <aside
+          style={{
+            backgroundColor: "#ffffff",
+            border: "1px solid #cbd5e1",
+            borderRadius: 10,
+            padding: 14,
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 10 }}>
+            Questions ({questions.length})
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
+            {questions.map((q, idx) => {
+              const isCurrent = idx === currentQIndex;
+              const isAnswered = isAnswerProvided(answersMap[q.questionId]);
+              const isMarked = Boolean(markedReviewMap[q.questionId]);
+
+              const bg = isAnswered
+                ? "#16a34a"
+                : isMarked
+                ? "#f59e0b"
+                : "#e2e8f0";
+              const color = isAnswered || isMarked ? "#ffffff" : "#0f172a";
+              const ring = isCurrent ? "0 0 0 2px #0f172a" : "none";
+
+              return (
+                <button
+                  key={q.questionId}
+                  type="button"
+                  onClick={() => setCurrentQIndex(idx)}
+                  title={
+                    isAnswered
+                      ? `Q${idx + 1}: Answered`
+                      : isMarked
+                      ? `Q${idx + 1}: Marked for review`
+                      : `Q${idx + 1}: Unanswered`
+                  }
+                  style={{
+                    height: 36,
+                    borderRadius: 6,
+                    border: "1px solid rgba(15,23,42,0.15)",
+                    backgroundColor: bg,
+                    color,
+                    boxShadow: ring,
+                    fontWeight: 700,
+                    fontSize: 13,
+                    cursor: "pointer",
+                  }}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ marginTop: 14, fontSize: 12, color: "#475569", display: "grid", gap: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: "#16a34a", display: "inline-block" }} />
+              <span>Answered</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: "#f59e0b", display: "inline-block" }} />
+              <span>Marked for Review</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: "#e2e8f0", display: "inline-block" }} />
+              <span>Unanswered</span>
+            </div>
+          </div>
+        </aside>
+
+        {/* Single Question View */}
+        {activeQ ? (
+          <section
+            style={{
+              backgroundColor: "#ffffff",
+              border: "1px solid #cbd5e1",
+              borderRadius: 10,
+              padding: 24,
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "space-between",
+              minHeight: 420,
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  paddingBottom: 12,
+                  marginBottom: 16,
+                  borderBottom: "1px solid #e2e8f0",
+                  gap: 10,
+                  flexWrap: "wrap",
+                }}
+              >
+                <span style={{ fontWeight: 700, fontSize: 15 }}>
+                  Question {currentQIndex + 1} of {questions.length}
+                </span>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 600,
+                    padding: "4px 10px",
+                    borderRadius: 999,
+                    backgroundColor: "#f1f5f9",
+                    color: "#334155",
+                  }}
+                >
+                  {activeQ.questionType} · +{activeQ.positiveMarks} / -{activeQ.negativeMarks}
+                </span>
+              </div>
+
+              <div style={{ fontSize: 17, lineHeight: 1.6, marginBottom: 20, fontWeight: 500 }}>
+                {activeQ.prompt}
+              </div>
+
+              {activeQ.questionType === "SingleChoice" && (
+                <div style={{ display: "grid", gap: 10 }}>
+                  {parsedOpts.map((opt, oIdx) => {
+                    const checked = String(currentVal) === String(oIdx);
+                    return (
+                      <label
+                        key={oIdx}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 12,
+                          padding: "12px 14px",
+                          borderRadius: 8,
+                          border: `1.5px solid ${checked ? "#16a34a" : "#cbd5e1"}`,
+                          backgroundColor: checked ? "#f0fdf4" : "#ffffff",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <input
+                          type="radio"
+                          name={`q-single-${activeQ.questionId}`}
+                          checked={checked}
+                          onChange={() =>
+                            setAnswersMap((prev) => ({ ...prev, [activeQ.questionId]: String(oIdx) }))
+                          }
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeQ.questionType === "MultipleChoice" && (() => {
+                let sel = [];
+                try {
+                  sel = currentVal ? JSON.parse(currentVal) : [];
+                } catch {
+                  sel = [];
+                }
+                return (
+                  <div style={{ display: "grid", gap: 10 }}>
+                    {parsedOpts.map((opt, oIdx) => {
+                      const sIdx = String(oIdx);
+                      const checked = Array.isArray(sel) && sel.includes(sIdx);
+                      return (
+                        <label
+                          key={oIdx}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 12,
+                            padding: "12px 14px",
+                            borderRadius: 8,
+                            border: `1.5px solid ${checked ? "#16a34a" : "#cbd5e1"}`,
+                            backgroundColor: checked ? "#f0fdf4" : "#ffffff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...(Array.isArray(sel) ? sel : []), sIdx]
+                                : (Array.isArray(sel) ? sel : []).filter((x) => x !== sIdx);
+                              setAnswersMap((prev) => ({
+                                ...prev,
+                                [activeQ.questionId]: JSON.stringify(next),
+                              }));
+                            }}
+                          />
+                          <span>{opt}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {(activeQ.questionType === "Numerical" || activeQ.questionType === "Subjective") && (
+                <input
+                  type={activeQ.questionType === "Numerical" ? "number" : "text"}
+                  step="any"
+                  value={currentVal}
+                  onChange={(e) =>
+                    setAnswersMap((prev) => ({ ...prev, [activeQ.questionId]: e.target.value }))
+                  }
+                  placeholder={
+                    activeQ.questionType === "Numerical"
+                      ? "Enter numerical answer"
+                      : "Type your answer"
+                  }
+                  style={{
+                    width: "100%",
+                    padding: "12px 14px",
+                    borderRadius: 8,
+                    border: "1.5px solid #cbd5e1",
+                    fontSize: 15,
+                  }}
+                />
+              )}
+            </div>
+
+            <div
+              style={{
+                marginTop: 24,
+                paddingTop: 14,
+                borderTop: "1px solid #e2e8f0",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+                flexWrap: "wrap",
+              }}
+            >
+              <div style={{ display: "flex", gap: 10 }}>
+                <button
+                  type="button"
+                  disabled={currentQIndex === 0}
+                  onClick={() => setCurrentQIndex((i) => Math.max(0, i - 1))}
+                  style={{
+                    padding: "8px 14px",
+                    borderRadius: 6,
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: "#ffffff",
+                    cursor: currentQIndex === 0 ? "not-allowed" : "pointer",
+                  }}
+                >
+                  ← Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={currentQIndex >= questions.length - 1}
+                  onClick={() => setCurrentQIndex((i) => Math.min(questions.length - 1, i + 1))}
+                  style={{
+                    padding: "8px 14px",
+                    borderRadius: 6,
+                    border: "1px solid #0f766e",
+                    backgroundColor: "#0f766e",
+                    color: "#ffffff",
+                    fontWeight: 600,
+                    cursor: currentQIndex >= questions.length - 1 ? "not-allowed" : "pointer",
+                  }}
+                >
+                  Next →
+                </button>
+              </div>
+
+              <div style={{ display: "flex", gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMarkedReviewMap((prev) => ({
+                      ...prev,
+                      [activeQ.questionId]: !prev[activeQ.questionId],
+                    }))
+                  }
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 6,
+                    border: "1px solid #d97706",
+                    backgroundColor: "#fffbeb",
+                    color: "#92400e",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {markedReviewMap[activeQ.questionId] ? "Unmark Review" : "Mark for Review"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnswersMap((prev) => ({ ...prev, [activeQ.questionId]: "" }))}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 6,
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: "#f8fafc",
+                    color: "#334155",
+                    cursor: "pointer",
+                  }}
+                >
+                  Clear Response
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <div style={{ backgroundColor: "#ffffff", borderRadius: 10, padding: 24, border: "1px solid #cbd5e1" }}>
+            No questions in this test yet. Click <strong>Submit Exam</strong> to finish.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function TestSeriesWorkspace({
   apiBase,
@@ -58,6 +530,9 @@ export default function TestSeriesWorkspace({
   const [latestResult, setLatestResult] = useState(null);
   const [attemptHistory, setAttemptHistory] = useState([]);
 
+  const examWindowRef = useRef(null);
+  const submitHandlerRef = useRef(null);
+
   const isStaff = role === "Teacher" || role === "Admin";
   const isStudent = role === "Student";
 
@@ -78,24 +553,26 @@ export default function TestSeriesWorkspace({
     }
   }
 
-  async function enterBrowserFullscreen() {
+  async function requestFullScreenOnWindow(targetWin) {
     try {
-      if (document.documentElement && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
+      const docEl = targetWin?.document?.documentElement;
+      if (docEl && !targetWin.document.fullscreenElement && docEl.requestFullscreen) {
+        await docEl.requestFullscreen();
       }
     } catch {
-      // Viewport full-screen overlay still renders even if browser blocks fullscreen API
+      // ignore if browser blocks automatic fullscreen
     }
   }
 
-  async function exitBrowserFullscreen() {
+  function closeExamWindow() {
     try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        await document.exitFullscreen();
+      if (examWindowRef.current && !examWindowRef.current.closed) {
+        examWindowRef.current.close();
       }
     } catch {
       // ignore
     }
+    examWindowRef.current = null;
   }
 
   async function loadSeries() {
@@ -174,7 +651,7 @@ export default function TestSeriesWorkspace({
       const rem = Math.max(0, Math.floor((targetMs - Date.now()) / 1000));
       setSecondsLeft(rem);
       if (rem <= 0) {
-        handleSubmitAttempt(true);
+        submitHandlerRef.current?.(true);
       }
     };
     tick();
@@ -547,7 +1024,6 @@ export default function TestSeriesWorkspace({
   }
 
   function openPreExamBriefing(testItem, pathLabel = "") {
-    setLatestResult(null);
     setPendingTestMeta({
       ...testItem,
       pathLabel: pathLabel || testItem.title,
@@ -559,17 +1035,43 @@ export default function TestSeriesWorkspace({
     if (!pendingTestMeta?.id) return;
     const testId = pendingTestMeta.id;
     setLoading(true);
+
+    let popupWin = null;
     try {
-      await enterBrowserFullscreen();
+      popupWin = window.open(
+        "",
+        "SynthesisExamWindow",
+        `width=${window.screen?.availWidth || 1280},height=${window.screen?.availHeight || 800},menubar=no,toolbar=no,location=no,status=no,resizable=yes,scrollbars=yes`
+      );
+      if (popupWin && !popupWin.closed) {
+        popupWin.document.open();
+        popupWin.document.write(`
+          <!doctype html>
+          <html>
+            <head><title>Loading Exam Console...</title></head>
+            <body style="font-family:system-ui,sans-serif;padding:32px;background:#f8fafc;color:#0f172a;">
+              <h3>Preparing Full-Screen Exam Console...</h3>
+            </body>
+          </html>
+        `);
+        popupWin.document.close();
+        popupWin.focus();
+      }
+    } catch {
+      popupWin = null;
+    }
+
+    try {
       const res = await fetch(`${apiBase}/api/test-series/tests/${testId}/attempts/start`, {
         method: "POST",
         headers: headers(),
       });
       const data = await parseBody(res);
       if (!res.ok) {
-        await exitBrowserFullscreen();
+        if (popupWin && !popupWin.closed) popupWin.close();
         throw new Error(data?.message || "Unable to start test.");
       }
+
       setPendingTestMeta(null);
       setActiveAttempt(data);
       setCurrentQIndex(0);
@@ -579,6 +1081,28 @@ export default function TestSeriesWorkspace({
         initAnswers[r.questionId] = r.submittedAnswer || "";
       }
       setAnswersMap(initAnswers);
+
+      if (popupWin && !popupWin.closed) {
+        examWindowRef.current = popupWin;
+        popupWin.document.open();
+        popupWin.document.write(`
+          <!doctype html>
+          <html>
+            <head>
+              <meta charset="utf-8" />
+              <title>${(data.testTitle || "Exam").replace(/</g, "&lt;")} — Exam Console</title>
+            </head>
+            <body style="margin:0;padding:0;background:#f1f5f9;">
+              <div id="exam-root"></div>
+            </body>
+          </html>
+        `);
+        popupWin.document.close();
+        await requestFullScreenOnWindow(popupWin);
+      } else {
+        await requestFullScreenOnWindow(window);
+      }
+
       await loadAttemptsHistory(testId);
     } catch (err) {
       onError?.(err.message);
@@ -607,13 +1131,13 @@ export default function TestSeriesWorkspace({
       setActiveAttempt(null);
       setCurrentQIndex(0);
       setMarkedReviewMap({});
-      await exitBrowserFullscreen();
+      closeExamWindow();
       setLatestResult(data);
       await loadAttemptsHistory(data.testItemId);
       await loadDetail(selectedSeriesId);
       onNotify?.(
         isAuto
-          ? `Time expired — test auto-submitted! Score: ${data.score}/${data.maxScore}`
+          ? `Time expired — exam auto-submitted! Score: ${data.score}/${data.maxScore}`
           : `Exam submitted! Score: ${data.score}/${data.maxScore}`
       );
     } catch (err) {
@@ -622,6 +1146,8 @@ export default function TestSeriesWorkspace({
       setLoading(false);
     }
   }
+
+  submitHandlerRef.current = handleSubmitAttempt;
 
   async function loadAttemptsHistory(testId) {
     if (!testId || role !== "Student") return;
@@ -636,27 +1162,23 @@ export default function TestSeriesWorkspace({
     }
   }
 
-  const formatTimer = (secs) => {
-    const hrs = Math.floor(secs / 3600);
-    const m = Math.floor((secs % 3600) / 60);
-    const s = secs % 60;
-    if (hrs > 0) {
-      return `${String(hrs).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  // Render React ExamConsoleView inside opened popup window when available
+  const [popupContainer, setPopupContainer] = useState(null);
+  useEffect(() => {
+    if (!activeAttempt || activeAttempt.submittedAtUtc) {
+      setPopupContainer(null);
+      return;
     }
-    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  };
-
-  const isQuestionAnswered = (questionId) => {
-    const val = answersMap[questionId];
-    if (val == null) return false;
-    const str = typeof val === "string" ? val.trim() : JSON.stringify(val);
-    if (!str || str === "[]" || str === "\"\"") return false;
-    return true;
-  };
-
-  const examQuestions = activeAttempt?.review || [];
-  const activeQuestion = examQuestions[currentQIndex] || null;
-  const answeredCount = examQuestions.filter((q) => isQuestionAnswered(q.questionId)).length;
+    const win = examWindowRef.current;
+    if (win && !win.closed) {
+      const mountNode = win.document.getElementById("exam-root");
+      if (mountNode) {
+        setPopupContainer(mountNode);
+        return;
+      }
+    }
+    setPopupContainer(null);
+  }, [activeAttempt, currentQIndex, answersMap, markedReviewMap, secondsLeft, loading]);
 
   return (
     <div className="stack">
@@ -670,7 +1192,7 @@ export default function TestSeriesWorkspace({
               ? "Configure test series packages, pricing, teacher assignments, and exam structure."
               : role === "Teacher"
               ? "Plan folders, subfolders, timed tests, marking schemes, and question banks."
-              : "Browse Series → Folder → Subfolder → Test, review instructions, and take full-screen timed exams."}
+              : "Browse Series → Folder → Subfolder → Test, start in a new full-screen window, and review scorecards."}
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={loadSeries} disabled={loading}>
@@ -741,7 +1263,7 @@ export default function TestSeriesWorkspace({
         </details>
       )}
 
-      {/* Step 1 in Hierarchy: Test Series Selection */}
+      {/* Series Selection */}
       <div className="course-grid">
         {seriesList.map((s) => (
           <div
@@ -1198,10 +1720,10 @@ export default function TestSeriesWorkspace({
             </div>
           )}
 
-          {/* Student Pre-Exam Instructions Briefing ("Start Test" -> "Start") */}
+          {/* Pre-Exam Briefing Card ("Start Test" -> "Start") */}
           {isStudent && pendingTestMeta && (
-            <div className="mini-card" style={{ marginBottom: 16, border: "1px solid #0f766e" }}>
-              <div className="banner-kicker">EXAM INSTRUCTIONS · FULL-SCREEN MODE</div>
+            <div className="mini-card" style={{ marginBottom: 16, border: "1.5px solid #0f766e" }}>
+              <div className="banner-kicker">EXAM BRIEFING · NEW WINDOW &amp; FULL SCREEN</div>
               <h3 style={{ margin: "4px 0" }}>{pendingTestMeta.title}</h3>
               <div className="muted-sm">{detail.title} › {pendingTestMeta.pathLabel}</div>
               {pendingTestMeta.description && (
@@ -1214,11 +1736,6 @@ export default function TestSeriesWorkspace({
                 <span>·</span>
                 <span><strong>Marking:</strong> +{pendingTestMeta.positiveMarks} / -{pendingTestMeta.negativeMarks}</span>
               </div>
-              <ul className="muted-sm" style={{ marginTop: 10, paddingLeft: 18, lineHeight: 1.6 }}>
-                <li>Clicking <strong>Start</strong> launches the exam in full screen and starts the countdown timer.</li>
-                <li>You can switch between questions freely, mark questions for review, and clear responses before submitting.</li>
-                <li>When time reaches 00:00, the exam automatically submits your recorded responses.</li>
-              </ul>
               <div className="actions" style={{ marginTop: 12 }}>
                 <button
                   type="button"
@@ -1226,7 +1743,7 @@ export default function TestSeriesWorkspace({
                   className="btn-primary"
                   onClick={handleConfirmAndStartExam}
                 >
-                  {loading ? "Launching Exam..." : "Start"}
+                  {loading ? "Starting..." : "Start"}
                 </button>
                 <button
                   type="button"
@@ -1237,6 +1754,111 @@ export default function TestSeriesWorkspace({
                   Cancel
                 </button>
               </div>
+            </div>
+          )}
+
+          {activeAttempt && !activeAttempt.submittedAtUtc && popupContainer &&
+            createPortal(
+              <ExamConsoleView
+                attempt={activeAttempt}
+                answersMap={answersMap}
+                setAnswersMap={setAnswersMap}
+                markedReviewMap={markedReviewMap}
+                setMarkedReviewMap={setMarkedReviewMap}
+                currentQIndex={currentQIndex}
+                setCurrentQIndex={setCurrentQIndex}
+                secondsLeft={secondsLeft}
+                submitting={loading}
+                onSubmit={handleSubmitAttempt}
+                isPopupWindow={true}
+              />,
+              popupContainer
+            )}
+
+          {/* Full-Screen Fallback Overlay (if popup window was blocked by browser) */}
+          {activeAttempt && !activeAttempt.submittedAtUtc && !popupContainer && (
+            <div style={{ position: "fixed", inset: 0, zIndex: 9999, overflowY: "auto" }}>
+              <ExamConsoleView
+                attempt={activeAttempt}
+                answersMap={answersMap}
+                setAnswersMap={setAnswersMap}
+                markedReviewMap={markedReviewMap}
+                setMarkedReviewMap={setMarkedReviewMap}
+                currentQIndex={currentQIndex}
+                setCurrentQIndex={setCurrentQIndex}
+                secondsLeft={secondsLeft}
+                submitting={loading}
+                onSubmit={handleSubmitAttempt}
+                isPopupWindow={false}
+              />
+            </div>
+          )}
+
+          {/* Green Final Submit Confirmation Box & Scorecard */}
+          {latestResult && (
+            <div
+              style={{
+                marginTop: 16,
+                marginBottom: 16,
+                backgroundColor: "#dcfce7",
+                border: "2px solid #16a34a",
+                borderRadius: 10,
+                padding: 18,
+                color: "#14532d",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <strong style={{ fontSize: 16 }}>
+                  ✓ Exam Submitted — {latestResult.testTitle} (Attempt #{latestResult.attemptNumber})
+                </strong>
+                <span
+                  style={{
+                    backgroundColor: "#16a34a",
+                    color: "#ffffff",
+                    fontWeight: 700,
+                    padding: "4px 12px",
+                    borderRadius: 999,
+                    fontSize: 13,
+                  }}
+                >
+                  Score: {latestResult.score} / {latestResult.maxScore}
+                </span>
+              </div>
+
+              <div className="course-stats" style={{ marginTop: 8, color: "#166534" }}>
+                <span>Correct: {latestResult.correctCount}</span>
+                <span>·</span>
+                <span>Incorrect: {latestResult.incorrectCount}</span>
+                <span>·</span>
+                <span>Unanswered: {latestResult.unansweredCount}</span>
+                {latestResult.autoSubmitted && <span>· Auto-submitted</span>}
+              </div>
+
+              <div className="stack" style={{ marginTop: 12 }}>
+                {(latestResult.review || []).map((r, i) => (
+                  <div
+                    key={r.questionId}
+                    className="mini-card"
+                    style={{ backgroundColor: "#ffffff", color: "#0f172a" }}
+                  >
+                    <div><strong>Q{i + 1}.</strong> {r.prompt}</div>
+                    <div className="muted-sm" style={{ marginTop: 4 }}>
+                      Your Answer: <strong>{r.submittedAnswer || "—"}</strong> | Correct: <strong>{r.correctAnswer}</strong> | Marks: <strong>{r.marksAwarded}</strong>
+                    </div>
+                    {r.explanation && (
+                      <div className="muted-sm" style={{ marginTop: 4 }}>
+                        Explanation: {r.explanation}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {attemptHistory.length > 1 && (
+                <div className="muted-sm" style={{ marginTop: 10, color: "#166534" }}>
+                  Past attempts: {attemptHistory.map((a) => `#${a.attemptNumber}: ${a.score}/${a.maxScore}`).join(" · ")}
+                </div>
+              )}
             </div>
           )}
 
@@ -1376,369 +1998,6 @@ export default function TestSeriesWorkspace({
                     </details>
                   );
                 })
-              )}
-            </div>
-          )}
-
-          {/* Full-Screen Exam Runner */}
-          {activeAttempt && !activeAttempt.submittedAtUtc && (
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={activeAttempt.testTitle}
-              style={{
-                position: "fixed",
-                inset: 0,
-                zIndex: 9999,
-                backgroundColor: "#f8fafc",
-                color: "#0f172a",
-                display: "flex",
-                flexDirection: "column",
-                overflowY: "auto",
-              }}
-            >
-              <header
-                style={{
-                  position: "sticky",
-                  top: 0,
-                  zIndex: 10,
-                  backgroundColor: "#ffffff",
-                  borderBottom: "1px solid #cbd5e1",
-                  padding: "12px 20px",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "#0f766e", letterSpacing: "0.04em" }}>
-                    FULL-SCREEN EXAM · ATTEMPT #{activeAttempt.attemptNumber}
-                  </div>
-                  <div style={{ fontSize: 17, fontWeight: 700 }}>{activeAttempt.testTitle}</div>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 13, color: "#475569" }}>
-                    Answered: <strong>{answeredCount}/{examQuestions.length}</strong>
-                  </span>
-                  <span
-                    style={{
-                      padding: "6px 12px",
-                      borderRadius: 6,
-                      fontWeight: 700,
-                      fontSize: 15,
-                      backgroundColor: secondsLeft <= 60 ? "#fee2e2" : "#ecfdf5",
-                      color: secondsLeft <= 60 ? "#b91c1c" : "#0f766e",
-                      border: `1px solid ${secondsLeft <= 60 ? "#fca5a5" : "#99f6e4"}`,
-                    }}
-                  >
-                    ⏱ {formatTimer(secondsLeft)}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    className="btn-primary"
-                    onClick={() => handleSubmitAttempt(false)}
-                  >
-                    {loading ? "Submitting..." : "Submit Exam"}
-                  </button>
-                </div>
-              </header>
-
-              <div
-                style={{
-                  maxWidth: 1120,
-                  width: "100%",
-                  margin: "20px auto",
-                  padding: "0 20px 32px",
-                  display: "grid",
-                  gridTemplateColumns: "minmax(0, 1fr) 260px",
-                  gap: 20,
-                  alignItems: "start",
-                }}
-              >
-                {activeQuestion ? (
-                  <div className="mini-card" style={{ backgroundColor: "#ffffff", padding: 20 }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        marginBottom: 12,
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      <span style={{ fontWeight: 700, fontSize: 15 }}>
-                        Question {currentQIndex + 1} of {examQuestions.length}
-                      </span>
-                      <span className="batch-pill">{activeQuestion.questionType}</span>
-                    </div>
-
-                    <div style={{ fontSize: 16, lineHeight: 1.55, marginBottom: 16 }}>
-                      {activeQuestion.prompt}
-                    </div>
-
-                    {(() => {
-                      let parsedOpts = [];
-                      if (activeQuestion.optionsJson) {
-                        try {
-                          parsedOpts = JSON.parse(activeQuestion.optionsJson) || [];
-                        } catch {
-                          parsedOpts = [];
-                        }
-                      }
-                      const val = answersMap[activeQuestion.questionId] ?? "";
-
-                      if (activeQuestion.questionType === "SingleChoice") {
-                        return (
-                          <div className="stack">
-                            {parsedOpts.map((opt, oIdx) => {
-                              const checked = String(val) === String(oIdx);
-                              return (
-                                <label
-                                  key={oIdx}
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 10,
-                                    padding: "10px 12px",
-                                    borderRadius: 8,
-                                    border: `1px solid ${checked ? "#0f766e" : "#e2e8f0"}`,
-                                    backgroundColor: checked ? "#f0fdfa" : "#ffffff",
-                                    cursor: "pointer",
-                                  }}
-                                >
-                                  <input
-                                    type="radio"
-                                    name={`exam-q-${activeQuestion.questionId}`}
-                                    checked={checked}
-                                    onChange={() =>
-                                      setAnswersMap((prev) => ({
-                                        ...prev,
-                                        [activeQuestion.questionId]: String(oIdx),
-                                      }))
-                                    }
-                                  />
-                                  <span>{opt}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        );
-                      }
-
-                      if (activeQuestion.questionType === "MultipleChoice") {
-                        let sel = [];
-                        try {
-                          sel = val ? JSON.parse(val) : [];
-                        } catch {
-                          sel = [];
-                        }
-                        return (
-                          <div className="stack">
-                            {parsedOpts.map((opt, oIdx) => {
-                              const sIdx = String(oIdx);
-                              const isChecked = Array.isArray(sel) && sel.includes(sIdx);
-                              return (
-                                <label
-                                  key={oIdx}
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: 10,
-                                    padding: "10px 12px",
-                                    borderRadius: 8,
-                                    border: `1px solid ${isChecked ? "#0f766e" : "#e2e8f0"}`,
-                                    backgroundColor: isChecked ? "#f0fdfa" : "#ffffff",
-                                    cursor: "pointer",
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={isChecked}
-                                    onChange={(e) => {
-                                      const next = e.target.checked
-                                        ? [...(Array.isArray(sel) ? sel : []), sIdx]
-                                        : (Array.isArray(sel) ? sel : []).filter((x) => x !== sIdx);
-                                      setAnswersMap((prev) => ({
-                                        ...prev,
-                                        [activeQuestion.questionId]: JSON.stringify(next),
-                                      }));
-                                    }}
-                                  />
-                                  <span>{opt}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        );
-                      }
-
-                      return (
-                        <input
-                          type={activeQuestion.questionType === "Numerical" ? "number" : "text"}
-                          step="any"
-                          value={val}
-                          onChange={(e) =>
-                            setAnswersMap((prev) => ({
-                              ...prev,
-                              [activeQuestion.questionId]: e.target.value,
-                            }))
-                          }
-                          placeholder={
-                            activeQuestion.questionType === "Numerical"
-                              ? "Enter numerical value"
-                              : "Write your response"
-                          }
-                        />
-                      );
-                    })()}
-
-                    <div
-                      style={{
-                        marginTop: 20,
-                        paddingTop: 14,
-                        borderTop: "1px solid #e2e8f0",
-                        display: "flex",
-                        flexWrap: "wrap",
-                        justifyContent: "space-between",
-                        gap: 10,
-                      }}
-                    >
-                      <div className="actions">
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          disabled={currentQIndex === 0}
-                          onClick={() => setCurrentQIndex((i) => Math.max(0, i - 1))}
-                        >
-                          ← Previous
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          disabled={currentQIndex >= examQuestions.length - 1}
-                          onClick={() => setCurrentQIndex((i) => Math.min(examQuestions.length - 1, i + 1))}
-                        >
-                          Next →
-                        </button>
-                      </div>
-
-                      <div className="actions">
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() =>
-                            setMarkedReviewMap((prev) => ({
-                              ...prev,
-                              [activeQuestion.questionId]: !prev[activeQuestion.questionId],
-                            }))
-                          }
-                        >
-                          {markedReviewMap[activeQuestion.questionId] ? "Unmark Review" : "Mark for Review"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-sm"
-                          onClick={() =>
-                            setAnswersMap((prev) => ({
-                              ...prev,
-                              [activeQuestion.questionId]: "",
-                            }))
-                          }
-                        >
-                          Clear Response
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mini-card" style={{ backgroundColor: "#ffffff" }}>
-                    No questions found in this test. You can still submit your attempt.
-                  </div>
-                )}
-
-                <aside className="mini-card" style={{ backgroundColor: "#ffffff", padding: 14 }}>
-                  <strong style={{ display: "block", marginBottom: 10 }}>Question Palette</strong>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8 }}>
-                    {examQuestions.map((q, idx) => {
-                      const isCurrent = idx === currentQIndex;
-                      const answered = isQuestionAnswered(q.questionId);
-                      const marked = Boolean(markedReviewMap[q.questionId]);
-                      const bg = marked
-                        ? "#fef3c7"
-                        : answered
-                        ? "#ccfbf1"
-                        : "#f1f5f9";
-                      const border = isCurrent ? "#0f172a" : "#cbd5e1";
-                      return (
-                        <button
-                          key={q.questionId}
-                          type="button"
-                          onClick={() => setCurrentQIndex(idx)}
-                          style={{
-                            padding: "8px 0",
-                            borderRadius: 6,
-                            border: `2px solid ${border}`,
-                            backgroundColor: bg,
-                            fontWeight: 700,
-                            fontSize: 13,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {idx + 1}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="muted-sm" style={{ marginTop: 12, lineHeight: 1.5 }}>
-                    <div>Teal = Answered</div>
-                    <div>Amber = Marked for Review</div>
-                    <div>Gray = Unanswered</div>
-                  </div>
-                </aside>
-              </div>
-            </div>
-          )}
-
-          {/* Scorecard & Answer Key with Explanations */}
-          {latestResult && (
-            <div className="mini-card" style={{ marginTop: 16 }}>
-              <strong>Scorecard · {latestResult.testTitle} (Attempt #{latestResult.attemptNumber})</strong>
-              <div className="course-stats" style={{ marginTop: 6 }}>
-                <span>Score: <strong>{latestResult.score} / {latestResult.maxScore}</strong></span>
-                <span>·</span>
-                <span>Correct: {latestResult.correctCount}</span>
-                <span>·</span>
-                <span>Incorrect: {latestResult.incorrectCount}</span>
-                <span>·</span>
-                <span>Unanswered: {latestResult.unansweredCount}</span>
-                {latestResult.autoSubmitted && <span>· Auto-submitted</span>}
-              </div>
-
-              <div className="stack" style={{ marginTop: 12 }}>
-                {(latestResult.review || []).map((r, i) => (
-                  <div key={r.questionId} className="mini-card">
-                    <div><strong>Q{i + 1}.</strong> {r.prompt}</div>
-                    <div className="muted-sm" style={{ marginTop: 4 }}>
-                      Your Answer: <strong>{r.submittedAnswer || "—"}</strong> | Correct: <strong>{r.correctAnswer}</strong> | Marks: <strong>{r.marksAwarded}</strong>
-                    </div>
-                    {r.explanation && (
-                      <div className="muted-sm" style={{ marginTop: 4 }}>
-                        Explanation: {r.explanation}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {attemptHistory.length > 1 && (
-                <div className="muted-sm" style={{ marginTop: 10 }}>
-                  Past attempts: {attemptHistory.map((a) => `#${a.attemptNumber}: ${a.score}/${a.maxScore}`).join(" · ")}
-                </div>
               )}
             </div>
           )}
